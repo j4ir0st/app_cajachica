@@ -2,7 +2,6 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './layouts/MainLayout';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
 import NewRequest from './pages/NewRequest';
 import MisSolicitudes from './pages/MisSolicitudes';
 import CierreCaja from './pages/CierreCaja';
@@ -30,7 +29,7 @@ const ProtectedRoute = ({ children, permiso }) => {
     return <Navigate to="/login" replace />;
   }
   if (permiso && !permiso(user)) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/mis-solicitudes" replace />;
   }
   return children;
 };
@@ -52,9 +51,8 @@ function App() {
             <MainLayout />
           </ProtectedRoute>
         }>
-          {/* Dashboard como vista principal */}
-          <Route index element={<Navigate to="dashboard" replace />} />
-          <Route path="dashboard" element={<Dashboard />} />
+          {/* Mis Solicitudes como vista principal por defecto */}
+          <Route index element={<Navigate to="mis-solicitudes" replace />} />
           
           <Route path="nueva-solicitud" element={<NewRequest />} />
           <Route path="mis-solicitudes" element={<MisSolicitudes />} />
@@ -110,8 +108,8 @@ function App() {
           />
         </Route>
 
-        {/* Redirección por defecto a dashboard */}
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        {/* Redirección por defecto a mis-solicitudes */}
+        <Route path="*" element={<Navigate to="/mis-solicitudes" replace />} />
       </Routes>
     </BrowserRouter>
   );

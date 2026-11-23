@@ -110,7 +110,7 @@ const CierreCaja = () => {
   // Protección estricta: Solo Gerente de Operaciones y Superusuario
   useEffect(() => {
     if (user && !puedeAccederCierreCaja(user)) {
-      navigate('/dashboard', { replace: true });
+      navigate('/mis-solicitudes', { replace: true });
     }
   }, [user, navigate]);
 

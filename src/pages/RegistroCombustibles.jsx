@@ -37,13 +37,44 @@ import ModalVisorComprobante from '../components/ModalVisorComprobante';
 import Combobox from '../components/Combobox';
 import Toast from '../components/Toast';
 import { useUserStore } from '../store/userStore';
-import { puedeCambiarResponsableCombustible, obtenerAreaLimpia, obtenerPuestoLimpio } from '../utils/permisos';
+import {
+  esGerenteOperaciones,
+  esSuperusuario,
+  esMandoArea,
+  puedeCambiarResponsableCombustible,
+  obtenerAreaLimpia,
+  obtenerPuestoLimpio
+} from '../utils/permisos';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 // ==============================================================================
 // FUNCIONES AUXILIARES DE FORMATEO Y NORMALIZACIÓN
 // ==============================================================================
+
+/**
+ * Genera dinámicamente los últimos 12 meses finalizando en el mes actual.
+ */
+const generarMesesDinamicos = () => {
+  const nombresMeses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'];
+  const resultado = [{ clave: 'TODOS', etiqueta: 'Todos' }];
+  const fechaActual = new Date();
+  const anioActual = fechaActual.getFullYear();
+  const mesActualIndex = fechaActual.getMonth();
+
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(anioActual, mesActualIndex - i, 1);
+    const numMes = String(d.getMonth() + 1).padStart(2, '0');
+    const anio = d.getFullYear();
+    const etiqueta = `${nombresMeses[d.getMonth()]} ${anio !== anioActual ? `'${String(anio).slice(-2)}` : ''}`.trim();
+    resultado.push({
+      clave: numMes,
+      anio,
+      etiqueta,
+    });
+  }
+  return resultado;
+};
 
 /**
  * Formatea un número como moneda en Soles (PEN).
@@ -120,12 +151,24 @@ const extraerId = (item) => {
 };
 
 // ==============================================================================
-// COMPONENTE PRINCIPAL: GASTOS DE COMBUSTIBLES (TARJETA)
+// COMPONENTE PRINCIPAL: GASTOS EDENRED
 // ==============================================================================
 
 const RegistroCombustibles = () => {
   // Usuario autenticado y control de permisos
   const { user } = useUserStore();
+  const esGerente = esGerenteOperaciones(user);
+  const esSuper = esSuperusuario(user);
+  const esMando = esMandoArea(user);
+  const puestoUser = obtenerPuestoLimpio(user);
+  const areaUser = obtenerAreaLimpia(user);
+  const esChofer = (areaUser.includes('distribucion') || areaUser.includes('distribución')) && (puestoUser.includes('chofer') || puestoUser.includes('conductor'));
+
+  // Privilegios por rol:
+  // 1. Gerente de Operaciones y Superusuario: Revisan, conmutan y exportan/descargan Excel.
+  // 2. Jefes/Supervisores/Coordinadores: Ven revisados y enviados pero NO pueden conmutar revisión ni exportar Excel.
+  // 3. Choferes: Solo ven sus propios consumos, no revisan ni exportan; solo editan si no está revisado.
+  const puedeRevisarYExportar = esGerente || esSuper;
   const puedeModificarResponsable = puedeCambiarResponsableCombustible(user);
 
   // Estados de datos principales
@@ -133,7 +176,11 @@ const RegistroCombustibles = () => {
   const [cargando, setCargando] = useState(false);
   const [totalRegistros, setTotalRegistros] = useState(0);
   const [paginaActual, setPaginaActual] = useState(1);
+  const [cargandoTodosParalelo, setCargandoTodosParalelo] = useState(false);
   const limitePorPagina = 100; // Top 100 por requerimiento
+
+  // Lista dinámica de meses para filtro por emisión de factura
+  const listaMeses = useMemo(() => generarMesesDinamicos(), []);
 
   // Catálogos
   const [proveedores, setProveedores] = useState([]);
@@ -141,9 +188,10 @@ const RegistroCombustibles = () => {
   const [usuarios, setUsuarios] = useState([]);
   const [cargandoCatalogos, setCargandoCatalogos] = useState(false);
 
-  // Filtros reactivos (similar a Aprobaciones: PENDIENTES, REVISADOS, ENVIADOS)
+  // Filtros reactivos consultados en el servidor
   const [busqueda, setBusqueda] = useState('');
-  const [filtroEstado, setFiltroEstado] = useState('PENDIENTES'); // 'PENDIENTES' (por defecto) | 'REVISADOS' | 'ENVIADOS'
+  const [mesFiltro, setMesFiltro] = useState('TODOS');
+  const [filtroEstado, setFiltroEstado] = useState('PENDIENTES'); // 'PENDIENTES' | 'REVISADOS' | 'ENVIADOS'
   const [filtroTipoCombustible, setFiltroTipoCombustible] = useState(''); // '' | 'GAS' | 'GLP'
   const [filtroPlaca, setFiltroPlaca] = useState('');
 
@@ -243,30 +291,62 @@ const RegistroCombustibles = () => {
   }, []);
 
   // ============================================================================
-  // CARGA DE REGISTROS DE COMBUSTIBLE (TOP 100)
+  // CONSTRUCCIÓN DE PARÁMETROS Y CARGA DE REGISTROS DE EDENRED
   // ============================================================================
+
+  const construirParametros = useCallback((pagina = 1, limite = 100) => {
+    const params = new URLSearchParams();
+    params.append('page', pagina.toString());
+    params.append('format', 'json');
+    params.append('top', limite.toString());
+
+    // Regla de chofer: Si es chofer de distribución (no gerente ni mando), solo consulta sus propios gastos
+    if (!esGerente && !esSuper && esChofer && user?.id) {
+      params.append('responsable', String(user.id));
+    }
+
+    if (busqueda.trim()) {
+      params.append('search', busqueda.trim());
+    }
+    if (filtroTipoCombustible) {
+      params.append('tipo_combustible', filtroTipoCombustible);
+    }
+    if (filtroPlaca) {
+      params.append('placa', filtroPlaca);
+    }
+
+    // Filtros de estado en backend
+    if (filtroEstado === 'PENDIENTES') {
+      params.append('revisado', 'false');
+      params.append('enviado', 'false');
+    } else if (filtroEstado === 'REVISADOS') {
+      params.append('revisado', 'true');
+      params.append('enviado', 'false');
+    } else if (filtroEstado === 'ENVIADOS') {
+      params.append('enviado', 'true');
+    }
+
+    // Filtro por Mes de emisión en backend
+    if (mesFiltro !== 'TODOS') {
+      params.append('mes', mesFiltro);
+      params.append('fecha_emision__month', mesFiltro);
+      const mesItem = listaMeses.find((m) => m.clave === mesFiltro);
+      if (mesItem?.anio) {
+        params.append('anio', String(mesItem.anio));
+        params.append('fecha_emision__year', String(mesItem.anio));
+      }
+    }
+
+    return params;
+  }, [busqueda, filtroTipoCombustible, filtroPlaca, filtroEstado, mesFiltro, listaMeses, esGerente, esSuper, esChofer, user]);
 
   const cargarCombustibles = useCallback(async (pagina = 1) => {
     setCargando(true);
     try {
-      const params = new URLSearchParams();
-      params.append('page', pagina.toString());
-      params.append('format', 'json');
-      params.append('top', '100'); // Top 100 indicado
-
-      if (busqueda.trim()) {
-        params.append('search', busqueda.trim());
-      }
-      if (filtroTipoCombustible) {
-        params.append('tipo_combustible', filtroTipoCombustible);
-      }
-      if (filtroPlaca) {
-        params.append('placa', filtroPlaca);
-      }
-
+      const params = construirParametros(pagina, 100);
       const respuesta = await fetchAuth(`${API_URL}/RC_GastosCombustibles/?${params.toString()}`);
       if (!respuesta.ok) {
-        throw new Error(`Error ${respuesta.status} al obtener gastos de combustible`);
+        throw new Error(`Error ${respuesta.status} al obtener gastos Edenred`);
       }
 
       const data = await respuesta.json();
@@ -277,12 +357,61 @@ const RegistroCombustibles = () => {
       setPaginaActual(pagina);
       setSeleccionados(new Set()); // Limpiar selección al recargar
     } catch (error) {
-      console.error('[RegistroCombustibles] Error al cargar combustibles:', error);
-      mostrarMensaje('No se pudieron cargar los registros de combustible.', 'error');
+      console.error('[RegistroCombustibles] Error al cargar gastos Edenred:', error);
+      mostrarMensaje('No se pudieron cargar los registros de gastos Edenred.', 'error');
     } finally {
       setCargando(false);
     }
-  }, [busqueda, filtroTipoCombustible, filtroPlaca, mostrarMensaje]);
+  }, [construirParametros, mostrarMensaje]);
+
+  /**
+   * Carga paralela de TODAS las páginas cuando el usuario presiona "Obtener Todos los Registros".
+   * Calcula el total de páginas según `data.count` y ejecuta Promise.all en paralelo.
+   */
+  const cargarTodasLasPaginasEnParalelo = async () => {
+    if (cargandoTodosParalelo) return;
+    setCargandoTodosParalelo(true);
+    try {
+      const params1 = construirParametros(1, 100);
+      const res1 = await fetchAuth(`${API_URL}/RC_GastosCombustibles/?${params1.toString()}`);
+      if (!res1.ok) throw new Error('Error al consultar primera página.');
+
+      const data1 = await res1.json();
+      const total = data1.count ?? (data1.results ? data1.results.length : 0);
+      const primerLote = data1.results || data1 || [];
+      const totalPaginas = Math.ceil(total / 100);
+
+      if (totalPaginas <= 1) {
+        setCombustibles(primerLote);
+        setTotalRegistros(total);
+        mostrarMensaje(`Se obtuvieron los ${primerLote.length} registros existentes.`, 'success');
+        return;
+      }
+
+      const promesasPaginas = [];
+      for (let p = 2; p <= totalPaginas; p++) {
+        const paramsP = construirParametros(p, 100);
+        promesasPaginas.push(
+          fetchAuth(`${API_URL}/RC_GastosCombustibles/?${paramsP.toString()}`)
+            .then((r) => (r.ok ? r.json() : { results: [] }))
+            .then((d) => d.results || d || [])
+            .catch(() => [])
+        );
+      }
+
+      const lotesRestantes = await Promise.all(promesasPaginas);
+      const todosJuntos = [primerLote, ...lotesRestantes].flat();
+
+      setCombustibles(todosJuntos);
+      setTotalRegistros(todosJuntos.length);
+      mostrarMensaje(`Se cargaron con éxito ${todosJuntos.length} registros en total.`, 'success');
+    } catch (err) {
+      console.error('[RegistroCombustibles] Error al cargar todas las páginas:', err);
+      mostrarMensaje('No se pudieron obtener todas las páginas en paralelo.', 'error');
+    } finally {
+      setCargandoTodosParalelo(false);
+    }
+  };
 
   useEffect(() => {
     cargarCatalogos();
@@ -354,8 +483,40 @@ const RegistroCombustibles = () => {
   // FILTRADO REACTIVO EN MEMORIA Y KPIS DINÁMICOS
   // ============================================================================
 
-  const registrosFiltrados = useMemo(() => {
+  // Gastos que cumplen con los filtros de período (mes/año), antes de filtrar por estado
+  const combustiblesEnPeriodo = useMemo(() => {
     return combustibles.filter((item) => {
+      // Respaldo por Mes y Año de Emisión
+      if (mesFiltro !== 'TODOS') {
+        const fechaEmision = item.fecha_emision || '';
+        const mesItem = fechaEmision.slice(5, 7);
+        const anioItem = fechaEmision.slice(0, 4);
+        const mesConfig = listaMeses.find((m) => m.clave === mesFiltro);
+
+        if (mesItem !== mesFiltro) {
+          return false;
+        }
+        if (mesConfig?.anio && String(mesConfig.anio) !== anioItem) {
+          return false;
+        }
+      }
+
+      if (filtroTipoCombustible) {
+        const tipo = String(item.tipo_combustible || '').toUpperCase();
+        if (tipo !== filtroTipoCombustible) return false;
+      }
+
+      if (filtroPlaca) {
+        const idPlaca = typeof item.placa === 'object' ? item.placa?.id : item.placa;
+        if (String(idPlaca) !== String(filtroPlaca)) return false;
+      }
+
+      return true;
+    });
+  }, [combustibles, mesFiltro, filtroTipoCombustible, filtroPlaca, listaMeses]);
+
+  const registrosFiltrados = useMemo(() => {
+    return combustiblesEnPeriodo.filter((item) => {
       const esEnviado = Boolean(item.enviado);
       const esRevisado = Boolean(item.revisado);
 
@@ -373,9 +534,9 @@ const RegistroCombustibles = () => {
       }
       return !esRevisado && !esEnviado; // Fallback por defecto: Falta revisar
     });
-  }, [combustibles, filtroEstado]);
+  }, [combustiblesEnPeriodo, filtroEstado]);
 
-  // KPIs dinámicos calculados en base a la lista completa cargada
+  // KPIs dinámicos calculados en base a la lista del período filtrado
   const metricas = useMemo(() => {
     let totalGeneral = 0;
     let totalGasolina = 0;
@@ -390,7 +551,7 @@ const RegistroCombustibles = () => {
     let enviadosCount = 0;
     let enviadosMonto = 0;
 
-    combustibles.forEach((g) => {
+    combustiblesEnPeriodo.forEach((g) => {
       const monto = parseFloat(g.total || g.monto) || 0;
       totalGeneral += monto;
 
@@ -423,9 +584,9 @@ const RegistroCombustibles = () => {
       revisadosMonto,
       enviadosCount,
       enviadosMonto,
-      cantidad: combustibles.length,
+      cantidad: combustiblesEnPeriodo.length,
     };
-  }, [combustibles]);
+  }, [combustiblesEnPeriodo]);
 
   // ============================================================================
   // ACCIONES DE REVISIÓN Y LIMPIEZA MASIVA
@@ -453,12 +614,12 @@ const RegistroCombustibles = () => {
       prev.map((c) =>
         c.id === item.id
           ? {
-              ...c,
-              revisado: nuevoValor,
-              revisado_por: nuevoValor ? user?.id : null,
-              revisado_por_nombre: nuevoValor ? (user?.full_name || user?.username) : null,
-              fecha_revision: nuevoValor ? ahoraIso : null,
-            }
+            ...c,
+            revisado: nuevoValor,
+            revisado_por: nuevoValor ? user?.id : null,
+            revisado_por_nombre: nuevoValor ? (user?.full_name || user?.username) : null,
+            fecha_revision: nuevoValor ? ahoraIso : null,
+          }
           : c
       )
     );
@@ -523,12 +684,12 @@ const RegistroCombustibles = () => {
       prev.map((c) =>
         idSet.has(c.id)
           ? {
-              ...c,
-              revisado: marcarComoRevisado,
-              revisado_por: marcarComoRevisado ? user?.id : null,
-              revisado_por_nombre: marcarComoRevisado ? (user?.full_name || user?.username) : null,
-              fecha_revision: marcarComoRevisado ? ahoraIso : null,
-            }
+            ...c,
+            revisado: marcarComoRevisado,
+            revisado_por: marcarComoRevisado ? user?.id : null,
+            revisado_por_nombre: marcarComoRevisado ? (user?.full_name || user?.username) : null,
+            fecha_revision: marcarComoRevisado ? ahoraIso : null,
+          }
           : c
       )
     );
@@ -721,6 +882,11 @@ const RegistroCombustibles = () => {
   const abrirModalEditar = (item) => {
     if (item.enviado) {
       mostrarMensaje('No se puede editar un registro que ya fue enviado/descargado.', 'advertencia');
+      return;
+    }
+    // Regla de chofer: Si ya está revisado por gerencia, no puede editarse
+    if (esChofer && !puedeRevisarYExportar && item.revisado) {
+      mostrarMensaje('Este registro ya fue revisado por Gerencia y no puede ser editado.', 'advertencia');
       return;
     }
     setGastoSeleccionado(item);
@@ -1004,10 +1170,10 @@ const RegistroCombustibles = () => {
         <div>
           <h1 className="text-xl font-black text-brand-dark tracking-tight flex items-center gap-2">
             <Fuel size={22} className="text-amber-600" />
-            <span>Gastos de Combustibles con Tarjeta</span>
+            <span>Gastos Edenred</span>
           </h1>
           <p className="text-xs text-gray-400 mt-0.5">
-            Control de consumos de combustible (Gasolina / GLP), revisión gerencial y descargas a Excel.
+            Control de consumos de combustible con tarjeta Edenred (Gasolina / GLP), revisión y descargas a Excel.
           </p>
         </div>
 
@@ -1024,27 +1190,29 @@ const RegistroCombustibles = () => {
             <span className="hidden sm:inline">Importar Excel</span>
           </button>
 
-          {/* Botón Exportar Excel */}
-          <button
-            type="button"
-            onClick={manejarExportarExcel}
-            disabled={descargandoExcel}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md shadow-emerald-600/20 hover:scale-102 active:scale-98 transition-all disabled:opacity-50"
-            title={
-              seleccionados.size > 0
-                ? `Exportar ${seleccionados.size} registros seleccionados`
-                : 'Exportar registros revisados pendientes de envío'
-            }
-          >
-            <FileSpreadsheet size={15} className={descargandoExcel ? 'animate-spin' : ''} />
-            <span>
-              {descargandoExcel
-                ? 'Exportando...'
-                : seleccionados.size > 0
-                ? `Exportar (${seleccionados.size})`
-                : 'Descargar Excel'}
-            </span>
-          </button>
+          {/* Botón Exportar Excel (Exclusivo Gerente de Operaciones y Superusuario) */}
+          {puedeRevisarYExportar && (
+            <button
+              type="button"
+              onClick={manejarExportarExcel}
+              disabled={descargandoExcel}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md shadow-emerald-600/20 hover:scale-102 active:scale-98 transition-all disabled:opacity-50"
+              title={
+                seleccionados.size > 0
+                  ? `Exportar ${seleccionados.size} registros seleccionados`
+                  : 'Exportar registros revisados pendientes de envío'
+              }
+            >
+              <FileSpreadsheet size={15} className={descargandoExcel ? 'animate-spin' : ''} />
+              <span>
+                {descargandoExcel
+                  ? 'Exportando...'
+                  : seleccionados.size > 0
+                    ? `Exportar (${seleccionados.size})`
+                    : 'Descargar Excel'}
+              </span>
+            </button>
+          )}
 
           {/* Botón Recargar */}
           <button
@@ -1077,11 +1245,10 @@ const RegistroCombustibles = () => {
           {/* KPI 1: Falta Revisar (Pendientes) - Estado por defecto */}
           <div
             onClick={() => setFiltroEstado('PENDIENTES')}
-            className={`border rounded-xl p-3 flex flex-col justify-between cursor-pointer transition-all ${
-              filtroEstado === 'PENDIENTES'
+            className={`border rounded-xl p-3 flex flex-col justify-between cursor-pointer transition-all ${filtroEstado === 'PENDIENTES'
                 ? 'bg-amber-100/70 border-amber-400 ring-2 ring-amber-400/30'
                 : 'bg-amber-50/70 border-amber-100 hover:border-amber-300'
-            }`}
+              }`}
             title="Filtrar consumos pendientes de revisión"
           >
             <div className="flex items-center justify-between">
@@ -1105,11 +1272,10 @@ const RegistroCombustibles = () => {
           {/* KPI 2: Revisados Listos */}
           <div
             onClick={() => setFiltroEstado('REVISADOS')}
-            className={`border rounded-xl p-3 flex flex-col justify-between cursor-pointer transition-all ${
-              filtroEstado === 'REVISADOS'
+            className={`border rounded-xl p-3 flex flex-col justify-between cursor-pointer transition-all ${filtroEstado === 'REVISADOS'
                 ? 'bg-emerald-100/70 border-emerald-400 ring-2 ring-emerald-400/30'
                 : 'bg-emerald-50/70 border-emerald-100 hover:border-emerald-300'
-            }`}
+              }`}
             title="Filtrar consumos revisados listos para descargar"
           >
             <div className="flex items-center justify-between">
@@ -1134,9 +1300,8 @@ const RegistroCombustibles = () => {
           <div className="bg-gray-50 border border-gray-100 rounded-xl p-3 flex flex-col justify-between">
             <div
               onClick={() => setFiltroEstado('ENVIADOS')}
-              className={`flex items-center justify-between cursor-pointer p-1 rounded-lg transition-all ${
-                filtroEstado === 'ENVIADOS' ? 'bg-purple-100/60' : 'hover:bg-gray-100/60'
-              }`}
+              className={`flex items-center justify-between cursor-pointer p-1 rounded-lg transition-all ${filtroEstado === 'ENVIADOS' ? 'bg-purple-100/60' : 'hover:bg-gray-100/60'
+                }`}
               title="Filtrar consumos ya enviados o descargados"
             >
               <span className="text-[10px] font-black uppercase tracking-wider text-gray-500">
@@ -1156,29 +1321,69 @@ const RegistroCombustibles = () => {
               </span>
             </div>
 
-            {/* Acciones de Revisar Todos y Limpiar Todos */}
-            <div className="flex items-center gap-1.5 mt-1">
-              <button
-                type="button"
-                onClick={() => handleRevisarMasivo(true)}
-                disabled={conmutandoMasivo || metricas.pendientesCount === 0}
-                className="flex-1 py-1 px-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] rounded-lg transition-all disabled:opacity-40 truncate shadow-xs"
-                title="Marcar todos los pendientes como revisados (excluye enviados)"
-              >
-                {conmutandoMasivo ? 'Procesando...' : 'Revisar Todo'}
-              </button>
+            {/* Acciones de Revisar Todos y Limpiar Todos (Solo Gerente de Operaciones y Superusuario) */}
+            {puedeRevisarYExportar && (
+              <div className="flex items-center gap-1.5 mt-1">
+                <button
+                  type="button"
+                  onClick={() => handleRevisarMasivo(true)}
+                  disabled={conmutandoMasivo || metricas.pendientesCount === 0}
+                  className="flex-1 py-1 px-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] rounded-lg transition-all disabled:opacity-40 truncate shadow-xs"
+                  title="Marcar todos los pendientes como revisados (excluye enviados)"
+                >
+                  {conmutandoMasivo ? 'Procesando...' : 'Revisar Todo'}
+                </button>
 
-              <button
-                type="button"
-                onClick={() => handleRevisarMasivo(false)}
-                disabled={conmutandoMasivo || metricas.revisadosCount === 0}
-                className="py-1 px-2 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-[10px] rounded-lg transition-all disabled:opacity-40 truncate"
-                title="Limpiar revisión de los revisados no enviados"
-              >
-                Limpiar
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => handleRevisarMasivo(false)}
+                  disabled={conmutandoMasivo || metricas.revisadosCount === 0}
+                  className="py-1 px-2 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-[10px] rounded-lg transition-all disabled:opacity-40 truncate"
+                  title="Limpiar revisión de los revisados no enviados"
+                >
+                  Limpiar
+                </button>
+              </div>
+            )}
           </div>
+        </div>
+      </div>
+
+      {/* ==================================================================== */}
+      {/* BARRA DE FILTRO POR MES (FECHA DE EMISIÓN DE FACTURA) */}
+      {/* ==================================================================== */}
+      <div className="bg-white rounded-2xl px-3 py-2 border border-gray-100 shadow-sm shrink-0 flex items-center justify-between gap-2 overflow-hidden">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 flex-1 min-w-0">
+          <span className="text-[10px] font-black uppercase tracking-wider text-gray-400 shrink-0 hidden sm:inline mr-1">
+            Mes Emisión:
+          </span>
+          {listaMeses.map((m) => (
+            <button
+              key={`${m.clave}-${m.anio || 'all'}`}
+              type="button"
+              onClick={() => setMesFiltro(m.clave)}
+              className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${mesFiltro === m.clave
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
+                }`}
+            >
+              {m.etiqueta}
+            </button>
+          ))}
+        </div>
+
+        {/* Botón Obtener Todos en Paralelo */}
+        <div className="shrink-0 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={cargarTodasLasPaginasEnParalelo}
+            disabled={cargandoTodosParalelo || cargando}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-black uppercase tracking-wider transition-all disabled:opacity-50"
+            title="Descargar y combinar en paralelo todas las páginas desde el servidor"
+          >
+            <RefreshCw size={11} className={cargandoTodosParalelo ? 'animate-spin text-amber-600' : ''} />
+            <span>{cargandoTodosParalelo ? 'Cargando todo...' : 'Obtener Todos'}</span>
+          </button>
         </div>
       </div>
 
@@ -1192,27 +1397,24 @@ const RegistroCombustibles = () => {
             <button
               type="button"
               onClick={() => setFiltroEstado('PENDIENTES')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                filtroEstado === 'PENDIENTES' ? 'bg-amber-500 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all ${filtroEstado === 'PENDIENTES' ? 'bg-amber-500 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
               Falta Revisar ({metricas.pendientesCount})
             </button>
             <button
               type="button"
               onClick={() => setFiltroEstado('REVISADOS')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                filtroEstado === 'REVISADOS' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all ${filtroEstado === 'REVISADOS' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
               Revisados ({metricas.revisadosCount})
             </button>
             <button
               type="button"
               onClick={() => setFiltroEstado('ENVIADOS')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                filtroEstado === 'ENVIADOS' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all ${filtroEstado === 'ENVIADOS' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
               Enviados ({metricas.enviadosCount})
             </button>
@@ -1333,9 +1535,8 @@ const RegistroCombustibles = () => {
               return (
                 <div
                   key={item.id}
-                  className={`p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-all hover:bg-gray-50/80 ${
-                    estaSeleccionado ? 'bg-brand-light/30' : ''
-                  }`}
+                  className={`p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-all hover:bg-gray-50/80 ${estaSeleccionado ? 'bg-brand-light/30' : ''
+                    }`}
                 >
                   {/* Bloque Izquierdo: Selección, Ícono y Datos del Comprobante */}
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -1354,11 +1555,10 @@ const RegistroCombustibles = () => {
 
                     {/* Ícono de combustible */}
                     <div
-                      className={`p-2 rounded-xl shrink-0 mt-0.5 ${
-                        item.tipo_combustible === 'GLP'
+                      className={`p-2 rounded-xl shrink-0 mt-0.5 ${item.tipo_combustible === 'GLP'
                           ? 'bg-blue-50 text-blue-600'
                           : 'bg-amber-50 text-amber-600'
-                      }`}
+                        }`}
                     >
                       <Fuel size={18} />
                     </div>
@@ -1372,11 +1572,10 @@ const RegistroCombustibles = () => {
 
                         {/* Badge Tipo Combustible */}
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                            item.tipo_combustible === 'GLP'
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${item.tipo_combustible === 'GLP'
                               ? 'bg-blue-100 text-blue-800'
                               : 'bg-amber-100 text-amber-800'
-                          }`}
+                            }`}
                         >
                           {item.tipo_combustible === 'GLP' ? 'GLP' : 'GASOLINA'}
                         </span>
@@ -1438,35 +1637,54 @@ const RegistroCombustibles = () => {
                       </span>
                     </div>
 
-                    {/* Botón Switch de Revisión Gerencial */}
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleRevisado(item, e)}
-                      disabled={esEnviado || conmutandoId === item.id || conmutandoMasivo}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all ${
-                        esEnviado
-                          ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                          : esRevisado
-                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
-                      }`}
-                      title={
-                        esEnviado
-                          ? (detalleEnvio || 'Registro ya enviado/descargado')
-                          : esRevisado
-                          ? (detalleRevision ? `${detalleRevision} • Clic para desmarcar` : 'Clic para desmarcar revisión')
-                          : 'Clic para marcar como revisado'
-                      }
-                    >
-                      {conmutandoId === item.id ? (
-                        <RefreshCw size={13} className="animate-spin text-amber-600" />
-                      ) : esRevisado ? (
-                        <CheckCircle2 size={13} className="text-emerald-600" />
-                      ) : (
-                        <Clock size={13} className="text-amber-600" />
-                      )}
-                      <span>{esRevisado ? 'Revisado' : 'Falta Revisar'}</span>
-                    </button>
+                    {/* Botón Switch de Revisión Gerencial (Solo Gerente de Operaciones y Superusuario) */}
+                    {puedeRevisarYExportar ? (
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleRevisado(item, e)}
+                        disabled={esEnviado || conmutandoId === item.id || conmutandoMasivo}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all ${esEnviado
+                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                            : esRevisado
+                              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
+                          }`}
+                        title={
+                          esEnviado
+                            ? (detalleEnvio || 'Registro ya enviado/descargado')
+                            : esRevisado
+                              ? (detalleRevision ? `${detalleRevision} • Clic para desmarcar` : 'Clic para desmarcar revisión')
+                              : 'Clic para marcar como revisado'
+                        }
+                      >
+                        {conmutandoId === item.id ? (
+                          <RefreshCw size={13} className="animate-spin text-amber-600" />
+                        ) : esRevisado ? (
+                          <CheckCircle2 size={13} className="text-emerald-600" />
+                        ) : (
+                          <Clock size={13} className="text-amber-600" />
+                        )}
+                        <span>{esRevisado ? 'Revisado' : 'Falta Revisar'}</span>
+                      </button>
+                    ) : (
+                      /* Vista de solo lectura para Mandos y Choferes */
+                      <div
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold ${esEnviado
+                            ? 'bg-gray-100 text-gray-400'
+                            : esRevisado
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}
+                        title={detalleRevision || (esRevisado ? 'Revisado por Gerencia' : 'Pendiente de revisión')}
+                      >
+                        {esRevisado ? (
+                          <CheckCircle2 size={13} className="text-emerald-600" />
+                        ) : (
+                          <Clock size={13} className="text-amber-600" />
+                        )}
+                        <span>{esRevisado ? 'Revisado' : 'Falta Revisar'}</span>
+                      </div>
+                    )}
 
                     {/* Acciones Rápidas: Ver Adjunto, Editar, Eliminar */}
                     <div className="flex items-center gap-1">
@@ -1483,22 +1701,28 @@ const RegistroCombustibles = () => {
 
                       {!esEnviado && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => abrirModalEditar(item)}
-                            className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                            title="Editar gasto"
-                          >
-                            <Edit2 size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setModalConfirmarEliminar(item)}
-                            className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                            title="Eliminar gasto"
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {/* Edición: Los choferes solo pueden editar si el registro NO está revisado por gerencia */}
+                          {(!esChofer || !esRevisado) && (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalEditar(item)}
+                              className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                              title="Editar gasto"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                          )}
+                          {/* Eliminación: Exclusiva para Gerencia o registro propio no revisado */}
+                          {(puedeRevisarYExportar || (!esRevisado && !esChofer)) && (
+                            <button
+                              type="button"
+                              onClick={() => setModalConfirmarEliminar(item)}
+                              className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                              title="Eliminar gasto"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -1511,30 +1735,55 @@ const RegistroCombustibles = () => {
       </div>
 
       {/* ==================================================================== */}
-      {/* PAGINACIÓN COMPACTA INFERIOR */}
+      {/* PAGINACIÓN COMPACTA INFERIOR Y AVISO DE CARGA */}
       {/* ==================================================================== */}
-      {totalRegistros > limitePorPagina && (
-        <div className="bg-white px-3 py-2 rounded-xl border border-gray-100 flex items-center justify-between text-xs text-gray-500 shrink-0">
-          <span>{registrosFiltrados.length} de {totalRegistros} consumos</span>
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => cargarCombustibles(paginaActual - 1)}
-              disabled={paginaActual <= 1 || cargando}
-              className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
-            >
-              <ChevronLeft size={15} />
-            </button>
-            <span className="font-bold text-gray-700">Pág. {paginaActual}</span>
-            <button
-              onClick={() => cargarCombustibles(paginaActual + 1)}
-              disabled={paginaActual * limitePorPagina >= totalRegistros || cargando}
-              className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
+      <div className="bg-white px-3.5 py-2.5 rounded-2xl border border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-500 shrink-0 shadow-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-gray-700">
+            Mostrando {registrosFiltrados.length} {totalRegistros > 0 ? `de ${totalRegistros}` : ''} consumos
+          </span>
+          {totalRegistros > 100 && combustibles.length < totalRegistros && (
+            <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-bold">
+              Top 100 por página
+            </span>
+          )}
         </div>
-      )}
+
+        <div className="flex items-center gap-2">
+          {totalRegistros > limitePorPagina && (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => cargarCombustibles(paginaActual - 1)}
+                disabled={paginaActual <= 1 || cargando}
+                className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
+                title="Página anterior"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <span className="font-bold text-gray-700 px-1">Pág. {paginaActual}</span>
+              <button
+                onClick={() => cargarCombustibles(paginaActual + 1)}
+                disabled={paginaActual * limitePorPagina >= totalRegistros || cargando}
+                className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
+                title="Página siguiente"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          )}
+
+          {totalRegistros > 100 && combustibles.length < totalRegistros && (
+            <button
+              type="button"
+              onClick={cargarTodasLasPaginasEnParalelo}
+              disabled={cargandoTodosParalelo || cargando}
+              className="text-[10px] font-black uppercase tracking-wider text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-xl transition-all"
+            >
+              {cargandoTodosParalelo ? 'Cargando...' : 'Ver Todos'}
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* ==================================================================== */}
       {/* MODAL ASISTENTE POR PASOS (MOBILE-FIRST) */}
@@ -1578,11 +1827,10 @@ const RegistroCombustibles = () => {
               <button
                 type="button"
                 onClick={() => setPasoFormulario(1)}
-                className={`py-1.5 rounded-lg transition-all ${
-                  pasoFormulario === 1
+                className={`py-1.5 rounded-lg transition-all ${pasoFormulario === 1
                     ? 'bg-amber-600 text-white shadow-xs'
                     : 'text-gray-500 hover:text-brand-dark'
-                }`}
+                  }`}
               >
                 1. Factura & Vehículo
               </button>
@@ -1591,11 +1839,10 @@ const RegistroCombustibles = () => {
                 onClick={() => {
                   if (validarPaso1()) setPasoFormulario(2);
                 }}
-                className={`py-1.5 rounded-lg transition-all ${
-                  pasoFormulario === 2
+                className={`py-1.5 rounded-lg transition-all ${pasoFormulario === 2
                     ? 'bg-amber-600 text-white shadow-xs'
                     : 'text-gray-500 hover:text-brand-dark'
-                }`}
+                  }`}
               >
                 2. Importe & Crédito
               </button>
@@ -1700,11 +1947,10 @@ const RegistroCombustibles = () => {
 
                         {avisoRucProveedor && (
                           <div
-                            className={`p-2 rounded-lg border text-[11px] font-semibold leading-relaxed flex items-start gap-1.5 ${
-                              avisoRucProveedor.tipo === 'advertencia'
+                            className={`p-2 rounded-lg border text-[11px] font-semibold leading-relaxed flex items-start gap-1.5 ${avisoRucProveedor.tipo === 'advertencia'
                                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                                 : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            }`}
+                              }`}
                           >
                             <AlertCircle size={13} className="shrink-0 mt-0.5" />
                             <span>{avisoRucProveedor.texto}</span>
@@ -1781,9 +2027,8 @@ const RegistroCombustibles = () => {
                       disabled={!puedeModificarResponsable}
                       value={formData.responsable_id}
                       onChange={(e) => setFormData({ ...formData, responsable_id: e.target.value })}
-                      className={`w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold focus:border-brand-primary outline-none ${
-                        !puedeModificarResponsable ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : 'bg-white'
-                      }`}
+                      className={`w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold focus:border-brand-primary outline-none ${!puedeModificarResponsable ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : 'bg-white'
+                        }`}
                     >
                       <option value="">Seleccione Chofer Responsable...</option>
                       {choferesDistribucion.map((u) => {
@@ -1811,22 +2056,20 @@ const RegistroCombustibles = () => {
                       <button
                         type="button"
                         onClick={() => setFormData({ ...formData, tipo_combustible: 'GAS' })}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                          formData.tipo_combustible === 'GAS'
+                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${formData.tipo_combustible === 'GAS'
                             ? 'bg-amber-50 border-amber-500 text-amber-800'
                             : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                        }`}
+                          }`}
                       >
                         GASOLINA (GAS)
                       </button>
                       <button
                         type="button"
                         onClick={() => setFormData({ ...formData, tipo_combustible: 'GLP' })}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                          formData.tipo_combustible === 'GLP'
+                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${formData.tipo_combustible === 'GLP'
                             ? 'bg-blue-50 border-blue-500 text-blue-800'
                             : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                        }`}
+                          }`}
                       >
                         GLP
                       </button>
@@ -1862,8 +2105,8 @@ const RegistroCombustibles = () => {
                           {formData.adj_gasto instanceof File
                             ? formData.adj_gasto.name
                             : gastoSeleccionado?.adj_gasto
-                            ? 'Cambiar comprobante actual'
-                            : 'Seleccionar archivo (PDF, JPG, PNG)'}
+                              ? 'Cambiar comprobante actual'
+                              : 'Seleccionar archivo (PDF, JPG, PNG)'}
                         </span>
                         <input
                           type="file"
