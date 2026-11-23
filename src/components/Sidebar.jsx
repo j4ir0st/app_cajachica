@@ -33,14 +33,9 @@ const Sidebar = () => {
 
   const menuItems = [
     {
-      title: 'Panel General',
-      icon: LayoutDashboard,
-      path: '/dashboard',
-    },
-    {
-      title: 'Nueva Solicitud',
-      icon: PlusCircle,
-      path: '/nueva-solicitud',
+      title: 'Cuadre de Caja',
+      icon: Wallet,
+      path: '/asignacion-presupuesto',
     },
     {
       title: 'Mis Solicitudes',
@@ -63,25 +58,26 @@ const Sidebar = () => {
       path: '/balance',
     },
     {
-      title: 'Registro de Facturas S/. +',
-      icon: Receipt,
-      path: '/facturas-mayores',
-    },
-    {
-      title: 'Gastos Combustible',
+      title: 'Gastos Edenred',
       icon: Fuel,
       path: '/combustibles',
     },
-    {
-      title: 'Asignar Presupuesto',
-      icon: Wallet,
-      path: '/asignacion-presupuesto',
-    },
   ];
+
+  // Item separado para Registro de Facturas S/. + (ubicado fuera de la lista principal, arriba de v2.2)
+  const itemFacturasMayores = {
+    title: 'Registro de Facturas S/. +',
+    icon: Receipt,
+    path: '/facturas-mayores',
+  };
 
   // Filtrar estrictamente por permisos del usuario (Gerencia de Operaciones / Finanzas / Superusuario)
   const filteredItems = useMemo(() => {
     return menuItems.filter((item) => puedeAccederRuta(item.path, user));
+  }, [user]);
+
+  const puedeVerFacturasMayores = useMemo(() => {
+    return puedeAccederRuta(itemFacturasMayores.path, user);
   }, [user]);
 
   const SidebarContent = () => (
@@ -143,14 +139,33 @@ const Sidebar = () => {
         ))}
       </nav>
 
-      {/* Footer / Toggle Desktop */}
-      <div className="p-0 mt-auto">
-        {/* Espaciador final */}
-      </div>
+      {/* Sección Separada: Registro de Facturas S/. + (Fuera de la lista de caja chica) */}
+      {puedeVerFacturasMayores && (
+        <div className={`mt-auto ${collapsed ? 'px-2' : 'px-4'} pt-2 pb-1 border-t border-white/5`}>
+          <NavLink
+            to={itemFacturasMayores.path}
+            className={({ isActive }) => `
+              flex items-center ${collapsed ? 'justify-center px-0' : 'gap-4 px-4'} py-3 rounded-2xl transition-premium group relative
+              ${isActive
+                ? 'bg-gradient-to-r from-teal-600 to-emerald-700 text-white shadow-lg shadow-teal-600/20'
+                : 'text-teal-300/70 hover:text-white hover:bg-teal-500/10 border border-teal-500/20'}
+            `}
+            title={collapsed ? itemFacturasMayores.title : undefined}
+          >
+            <itemFacturasMayores.icon size={collapsed ? 22 : 20} className="shrink-0 transition-premium group-hover:scale-110 text-teal-400 group-hover:text-white" />
+            {!collapsed && (
+              <span className="font-black text-xs tracking-wide transition-premium truncate">
+                {itemFacturasMayores.title}
+              </span>
+            )}
+            <div className={`absolute left-0 w-1.5 h-6 bg-white rounded-r-full transition-all duration-500 scale-y-0 opacity-0 group-[.active]:scale-y-100 group-[.active]:opacity-100`}></div>
+          </NavLink>
+        </div>
+      )}
 
       {/* Info Badge (Desktop colapsado) */}
       {!collapsed && (
-        <div className="p-6 m-4 rounded-3xl bg-brand-primary/10 border border-white/5 animate-fade-in">
+        <div className="p-5 mx-4 mb-4 rounded-3xl bg-brand-primary/10 border border-white/5 animate-fade-in">
           <p className="text-[10px] font-black text-brand-accent uppercase tracking-[0.2em] mb-1">Sistema v2.2</p>
           <p className="text-xs text-white/50 font-medium">Control de Caja Chica</p>
         </div>

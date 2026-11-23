@@ -36,12 +36,37 @@ import Combobox from '../components/Combobox';
 import Toast from '../components/Toast';
 import { useUserStore } from '../store/userStore';
 import { CLAVES_CATALOGO, leerDeCache, guardarEnCache } from '../utils/catalogoCache';
+import { esSoloRegistradorFacturas, esSuperusuario, esGerenteOperaciones } from '../utils/permisos';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 // ==============================================================================
 // FUNCIONES AUXILIARES DE FORMATEO Y VALIDACIÓN
 // ==============================================================================
+
+/**
+ * Genera dinámicamente los últimos 12 meses finalizando en el mes actual.
+ */
+const generarMesesDinamicos = () => {
+  const nombresMeses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'];
+  const resultado = [{ clave: 'TODOS', etiqueta: 'Todos' }];
+  const fechaActual = new Date();
+  const anioActual = fechaActual.getFullYear();
+  const mesActualIndex = fechaActual.getMonth();
+
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(anioActual, mesActualIndex - i, 1);
+    const numMes = String(d.getMonth() + 1).padStart(2, '0');
+    const anio = d.getFullYear();
+    const etiqueta = `${nombresMeses[d.getMonth()]} ${anio !== anioActual ? `'${String(anio).slice(-2)}` : ''}`.trim();
+    resultado.push({
+      clave: numMes,
+      anio,
+      etiqueta,
+    });
+  }
+  return resultado;
+};
 
 /**
  * Formatea un número como moneda en Soles (PEN).
@@ -127,17 +152,23 @@ const RegistroFacturasMayores = () => {
 
   // Catálogos y Usuarios
   const { user } = useUserStore();
+  const esSoloRegistro = useMemo(() => esSoloRegistradorFacturas(user), [user]);
   const [areas, setAreas] = useState([]);
   const [proveedores, setProveedores] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
   const [cargandoCatalogos, setCargandoCatalogos] = useState(false);
 
+  // Lista dinámica de meses para filtro por emisión
+  const listaMeses = useMemo(() => generarMesesDinamicos(), []);
+
   // Filtros reactivos (similar a Aprobaciones: PENDIENTES, REVISADOS, ENVIADOS)
   const [busqueda, setBusqueda] = useState('');
+  const [mesFiltro, setMesFiltro] = useState('TODOS');
   const [filtroArea, setFiltroArea] = useState('');
   const [filtroTipoPago, setFiltroTipoPago] = useState('');
   const [filtroEstado, setFiltroEstado] = useState('TODOS'); // 'TODOS' | 'PENDIENTES' | 'REVISADOS' | 'ENVIADOS'
   const [mostrarFiltrosAvanzados, setMostrarFiltrosAvanzados] = useState(false);
+  const [cargandoTodosParalelo, setCargandoTodosParalelo] = useState(false);
 
   // Selección de filas y conmutación masiva
   const [seleccionados, setSeleccionados] = useState(new Set());
@@ -244,26 +275,56 @@ const RegistroFacturasMayores = () => {
   }, []);
 
   /**
+   * Construye los parámetros para la petición HTTP a DRF con filtros en BD.
+   */
+  const construirParametros = useCallback((pagina = 1, limite = 100) => {
+    const params = new URLSearchParams();
+    params.append('page', pagina.toString());
+    params.append('format', 'json');
+    params.append('top', limite.toString());
+
+    if (busqueda.trim()) {
+      params.append('search', busqueda.trim());
+    }
+    if (filtroArea) {
+      params.append('area', filtroArea);
+    }
+    if (filtroTipoPago) {
+      params.append('tipo_pago', filtroTipoPago);
+    }
+
+    // Filtros de estado en backend
+    if (filtroEstado === 'PENDIENTES') {
+      params.append('revisado', 'false');
+      params.append('enviado', 'false');
+    } else if (filtroEstado === 'REVISADOS') {
+      params.append('revisado', 'true');
+      params.append('enviado', 'false');
+    } else if (filtroEstado === 'ENVIADOS') {
+      params.append('enviado', 'true');
+    }
+
+    // Filtro por Mes de emisión en backend
+    if (mesFiltro !== 'TODOS') {
+      params.append('mes', mesFiltro);
+      params.append('fecha_emision__month', mesFiltro);
+      const mesItem = listaMeses.find((m) => m.clave === mesFiltro);
+      if (mesItem?.anio) {
+        params.append('anio', String(mesItem.anio));
+        params.append('fecha_emision__year', String(mesItem.anio));
+      }
+    }
+
+    return params;
+  }, [busqueda, filtroArea, filtroTipoPago, filtroEstado, mesFiltro, listaMeses]);
+
+  /**
    * Carga el listado de facturas / otros gastos con filtros aplicados (Top 100).
    */
   const cargarOtrosGastos = useCallback(async (pagina = 1) => {
     setCargando(true);
     try {
-      const params = new URLSearchParams();
-      params.append('page', pagina.toString());
-      params.append('format', 'json');
-      params.append('top', '100'); // Top 100
-
-      if (busqueda.trim()) {
-        params.append('search', busqueda.trim());
-      }
-      if (filtroArea) {
-        params.append('area', filtroArea);
-      }
-      if (filtroTipoPago) {
-        params.append('tipo_pago', filtroTipoPago);
-      }
-
+      const params = construirParametros(pagina, 100);
       const respuesta = await fetchAuth(`${API_URL}/RC_OtrosGastos/?${params.toString()}`);
       if (!respuesta.ok) {
         throw new Error(`Error ${respuesta.status} al obtener registros`);
@@ -282,7 +343,61 @@ const RegistroFacturasMayores = () => {
     } finally {
       setCargando(false);
     }
-  }, [busqueda, filtroArea, filtroTipoPago, mostrarMensaje]);
+  }, [construirParametros, mostrarMensaje]);
+
+  /**
+   * Carga paralela de TODAS las páginas cuando el usuario presiona "Obtener Todos los Registros".
+   * Calcula el total de páginas según `data.count` y ejecuta Promise.all en paralelo.
+   */
+  const cargarTodasLasPaginasEnParalelo = async () => {
+    if (cargandoTodosParalelo) return;
+    setCargandoTodosParalelo(true);
+    try {
+      // 1. Obtener primera página con Top 100 para conocer el conteo real
+      const params1 = construirParametros(1, 100);
+      const res1 = await fetchAuth(`${API_URL}/RC_OtrosGastos/?${params1.toString()}`);
+      if (!res1.ok) throw new Error('Error al consultar primera página.');
+
+      const data1 = await res1.json();
+      const total = data1.count ?? (data1.results ? data1.results.length : 0);
+      const primerLote = data1.results || data1 || [];
+      const totalPaginas = Math.ceil(total / 100);
+
+      if (totalPaginas <= 1) {
+        setGastos(primerLote);
+        setTotalRegistros(total);
+        mostrarMensaje(`Se obtuvieron los ${primerLote.length} registros existentes.`, 'success');
+        return;
+      }
+
+      // 2. Ejecutar peticiones en paralelo para las páginas 2..totalPaginas
+      const promesasPaginas = [];
+      for (let p = 2; p <= totalPaginas; p++) {
+        const paramsP = construirParametros(p, 100);
+        promesasPaginas.push(
+          fetchAuth(`${API_URL}/RC_OtrosGastos/?${paramsP.toString()}`).then((r) =>
+            r.ok ? r.json() : { results: [] }
+          )
+        );
+      }
+
+      const respuestas = await Promise.all(promesasPaginas);
+      let todos = [...primerLote];
+      respuestas.forEach((resp) => {
+        const items = resp.results || resp || [];
+        if (Array.isArray(items)) todos = todos.concat(items);
+      });
+
+      setGastos(todos);
+      setTotalRegistros(todos.length);
+      mostrarMensaje(`✅ Se cargaron exitosamente los ${todos.length} registros en total.`, 'success');
+    } catch (err) {
+      console.error('[RegistroFacturasMayores] Error al cargar todos los registros:', err);
+      mostrarMensaje('No se pudieron obtener todos los registros en paralelo.', 'error');
+    } finally {
+      setCargandoTodosParalelo(false);
+    }
+  };
 
   useEffect(() => {
     cargarCatalogos();
@@ -332,11 +447,47 @@ const RegistroFacturasMayores = () => {
   // FILTRADO REACTIVO EN MEMORIA Y KPIS DINÁMICOS
   // ============================================================================
 
-  const registrosFiltrados = useMemo(() => {
+  // Gastos que cumplen con los filtros de período (mes/año), área y tipo de pago (antes de filtrar por estado)
+  const gastosEnPeriodo = useMemo(() => {
     return gastos.filter((item) => {
+      // Respaldo por Mes y Año de Emisión
+      if (mesFiltro !== 'TODOS') {
+        const fechaEmision = item.fecha_emision || '';
+        const mesItem = fechaEmision.slice(5, 7);
+        const anioItem = fechaEmision.slice(0, 4);
+        const mesConfig = listaMeses.find((m) => m.clave === mesFiltro);
+
+        if (mesItem !== mesFiltro) {
+          return false;
+        }
+        if (mesConfig?.anio && String(mesConfig.anio) !== anioItem) {
+          return false;
+        }
+      }
+
+      // Respaldo por Área
+      if (filtroArea) {
+        const idAreaItem = typeof item.area_id === 'object' ? item.area_id?.id : item.area_id;
+        if (String(idAreaItem) !== String(filtroArea)) {
+          return false;
+        }
+      }
+
+      // Respaldo por Tipo de Pago
+      if (filtroTipoPago && item.tipo_pago !== filtroTipoPago) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [gastos, mesFiltro, filtroArea, filtroTipoPago, listaMeses]);
+
+  const registrosFiltrados = useMemo(() => {
+    return gastosEnPeriodo.filter((item) => {
       const esEnviado = Boolean(item.enviado);
       const esRevisado = Boolean(item.revisado);
 
+      // Filtro de Estado
       if (filtroEstado === 'PENDIENTES') {
         return !esRevisado && !esEnviado;
       }
@@ -348,7 +499,7 @@ const RegistroFacturasMayores = () => {
       }
       return true; // TODOS
     });
-  }, [gastos, filtroEstado]);
+  }, [gastosEnPeriodo, filtroEstado]);
 
   const metricas = useMemo(() => {
     let totalGeneral = 0;
@@ -364,7 +515,7 @@ const RegistroFacturasMayores = () => {
     let enviadosCount = 0;
     let enviadosMonto = 0;
 
-    gastos.forEach((g) => {
+    gastosEnPeriodo.forEach((g) => {
       const monto = parseFloat(g.monto) || 0;
       totalGeneral += monto;
 
@@ -396,9 +547,9 @@ const RegistroFacturasMayores = () => {
       revisadosMonto,
       enviadosCount,
       enviadosMonto,
-      cantidad: totalRegistros || gastos.length,
+      cantidad: gastosEnPeriodo.length,
     };
-  }, [gastos, totalRegistros]);
+  }, [gastosEnPeriodo]);
 
   // ============================================================================
   // ACCIONES DE REVISIÓN Y LIMPIEZA MASIVA
@@ -426,12 +577,12 @@ const RegistroFacturasMayores = () => {
       prev.map((c) =>
         c.id === item.id
           ? {
-              ...c,
-              revisado: nuevoValor,
-              revisado_por: nuevoValor ? user?.id : null,
-              revisado_por_nombre: nuevoValor ? (user?.full_name || user?.username) : null,
-              fecha_revision: nuevoValor ? ahoraIso : null,
-            }
+            ...c,
+            revisado: nuevoValor,
+            revisado_por: nuevoValor ? user?.id : null,
+            revisado_por_nombre: nuevoValor ? (user?.full_name || user?.username) : null,
+            fecha_revision: nuevoValor ? ahoraIso : null,
+          }
           : c
       )
     );
@@ -455,12 +606,12 @@ const RegistroFacturasMayores = () => {
           prev.map((c) =>
             c.id === item.id
               ? {
-                  ...c,
-                  revisado: valorActual,
-                  revisado_por: item.revisado_por,
-                  revisado_por_nombre: item.revisado_por_nombre,
-                  fecha_revision: item.fecha_revision,
-                }
+                ...c,
+                revisado: valorActual,
+                revisado_por: item.revisado_por,
+                revisado_por_nombre: item.revisado_por_nombre,
+                fecha_revision: item.fecha_revision,
+              }
               : c
           )
         );
@@ -507,12 +658,12 @@ const RegistroFacturasMayores = () => {
       prev.map((c) =>
         idSet.has(c.id)
           ? {
-              ...c,
-              revisado: marcarComoRevisado,
-              revisado_por: marcarComoRevisado ? user?.id : null,
-              revisado_por_nombre: marcarComoRevisado ? nombreUsuario : null,
-              fecha_revision: marcarComoRevisado ? ahoraIso : null,
-            }
+            ...c,
+            revisado: marcarComoRevisado,
+            revisado_por: marcarComoRevisado ? user?.id : null,
+            revisado_por_nombre: marcarComoRevisado ? nombreUsuario : null,
+            fecha_revision: marcarComoRevisado ? ahoraIso : null,
+          }
           : c
       )
     );
@@ -1081,37 +1232,41 @@ const RegistroFacturasMayores = () => {
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Botón Importar Excel */}
-          <button
-            type="button"
-            onClick={() => setModalImportarAbierto(true)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-white border border-gray-200 hover:border-brand-primary text-gray-700 hover:text-brand-primary text-xs font-bold shadow-xs hover:scale-102 active:scale-98 transition-all"
-            title="Importar facturas desde Excel (.xlsx)"
-          >
-            <Upload size={14} className="text-brand-primary" />
-            <span className="hidden sm:inline">Importar Excel</span>
-          </button>
+          {!esSoloRegistro && (
+            <button
+              type="button"
+              onClick={() => setModalImportarAbierto(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-white border border-gray-200 hover:border-brand-primary text-gray-700 hover:text-brand-primary text-xs font-bold shadow-xs hover:scale-102 active:scale-98 transition-all"
+              title="Importar facturas desde Excel (.xlsx)"
+            >
+              <Upload size={14} className="text-brand-primary" />
+              <span className="hidden sm:inline">Importar Excel</span>
+            </button>
+          )}
 
           {/* Botón Exportar Excel */}
-          <button
-            type="button"
-            onClick={manejarExportarExcel}
-            disabled={descargandoExcel}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md shadow-emerald-600/20 hover:scale-102 active:scale-98 transition-all disabled:opacity-50"
-            title={
-              seleccionados.size > 0
-                ? `Exportar ${seleccionados.size} facturas seleccionadas`
-                : 'Exportar facturas revisadas pendientes de envío'
-            }
-          >
-            <FileSpreadsheet size={15} className={descargandoExcel ? 'animate-spin' : ''} />
-            <span>
-              {descargandoExcel
-                ? 'Exportando...'
-                : seleccionados.size > 0
-                ? `Exportar (${seleccionados.size})`
-                : 'Descargar Excel'}
-            </span>
-          </button>
+          {!esSoloRegistro && (
+            <button
+              type="button"
+              onClick={manejarExportarExcel}
+              disabled={descargandoExcel}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md shadow-emerald-600/20 hover:scale-102 active:scale-98 transition-all disabled:opacity-50"
+              title={
+                seleccionados.size > 0
+                  ? `Exportar ${seleccionados.size} facturas seleccionadas`
+                  : 'Exportar facturas revisadas pendientes de envío'
+              }
+            >
+              <FileSpreadsheet size={15} className={descargandoExcel ? 'animate-spin' : ''} />
+              <span>
+                {descargandoExcel
+                  ? 'Exportando...'
+                  : seleccionados.size > 0
+                    ? `Exportar (${seleccionados.size})`
+                    : 'Descargar Excel'}
+              </span>
+            </button>
+          )}
 
           <button
             onClick={() => cargarOtrosGastos(paginaActual)}
@@ -1124,11 +1279,12 @@ const RegistroFacturasMayores = () => {
 
           <button
             onClick={abrirModalCrear}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-brand-primary hover:bg-brand-secondary text-white text-xs font-black shadow-md shadow-brand-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-gradient-to-r from-teal-600 to-emerald-700 hover:from-teal-700 hover:to-emerald-800 text-white text-xs font-black shadow-md shadow-teal-600/25 hover:scale-[1.02] active:scale-[0.98] transition-all group"
+            title="Registrar Nueva Factura"
           >
-            <Plus size={15} />
-            <span className="hidden sm:inline">Nueva Factura</span>
-            <span className="sm:hidden">Factura</span>
+            <Plus size={16} strokeWidth={3} className="transition-transform group-hover:rotate-90 duration-300" />
+            <span className="hidden sm:inline tracking-wider uppercase">Nueva Factura</span>
+            <span className="sm:hidden tracking-wider uppercase">Factura</span>
           </button>
         </div>
       </div>
@@ -1141,11 +1297,10 @@ const RegistroFacturasMayores = () => {
           {/* KPI 1: Total Facturado */}
           <div
             onClick={() => setFiltroEstado('TODOS')}
-            className={`border rounded-xl p-2.5 flex flex-col justify-between cursor-pointer transition-all ${
-              filtroEstado === 'TODOS'
+            className={`border rounded-xl p-2.5 flex flex-col justify-between cursor-pointer transition-all ${filtroEstado === 'TODOS'
                 ? 'bg-brand-light/70 border-brand-primary ring-2 ring-brand-primary/20'
                 : 'bg-brand-light/30 border-gray-100 hover:border-brand-primary/40'
-            }`}
+              }`}
           >
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-black uppercase tracking-wider text-gray-500">
@@ -1170,11 +1325,10 @@ const RegistroFacturasMayores = () => {
           {/* KPI 2: Falta Revisar (Pendientes) */}
           <div
             onClick={() => setFiltroEstado('PENDIENTES')}
-            className={`border rounded-xl p-2.5 flex flex-col justify-between cursor-pointer transition-all ${
-              filtroEstado === 'PENDIENTES'
+            className={`border rounded-xl p-2.5 flex flex-col justify-between cursor-pointer transition-all ${filtroEstado === 'PENDIENTES'
                 ? 'bg-amber-100/70 border-amber-400 ring-2 ring-amber-400/30'
                 : 'bg-amber-50/70 border-amber-100 hover:border-amber-300'
-            }`}
+              }`}
             title="Filtrar facturas pendientes de revisión"
           >
             <div className="flex items-center justify-between">
@@ -1198,11 +1352,10 @@ const RegistroFacturasMayores = () => {
           {/* KPI 3: Revisados (Listos para enviar o exportar) */}
           <div
             onClick={() => setFiltroEstado('REVISADOS')}
-            className={`border rounded-xl p-2.5 flex flex-col justify-between cursor-pointer transition-all ${
-              filtroEstado === 'REVISADOS'
+            className={`border rounded-xl p-2.5 flex flex-col justify-between cursor-pointer transition-all ${filtroEstado === 'REVISADOS'
                 ? 'bg-emerald-100/70 border-emerald-400 ring-2 ring-emerald-400/30'
                 : 'bg-emerald-50/70 border-emerald-100 hover:border-emerald-300'
-            }`}
+              }`}
             title="Filtrar facturas revisadas listas para descargar"
           >
             <div className="flex items-center justify-between">
@@ -1248,28 +1401,69 @@ const RegistroFacturasMayores = () => {
             </div>
 
             {/* Acciones de Revisar Todos y Limpiar Todos */}
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <button
-                type="button"
-                onClick={() => handleRevisarMasivo(true)}
-                disabled={conmutandoMasivo || metricas.pendientesCount === 0}
-                className="flex-1 py-1 px-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] rounded-lg transition-all disabled:opacity-40 truncate shadow-xs"
-                title="Marcar todas las facturas pendientes como revisadas (excluye enviadas)"
-              >
-                {conmutandoMasivo ? 'Procesando...' : 'Revisar Todo'}
-              </button>
+            {!esSoloRegistro && (
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleRevisarMasivo(true)}
+                  disabled={conmutandoMasivo || metricas.pendientesCount === 0}
+                  className="flex-1 py-1 px-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] rounded-lg transition-all disabled:opacity-40 truncate shadow-xs"
+                  title="Marcar todas las facturas pendientes como revisadas (excluye enviadas)"
+                >
+                  {conmutandoMasivo ? 'Procesando...' : 'Revisar Todo'}
+                </button>
 
-              <button
-                type="button"
-                onClick={() => handleRevisarMasivo(false)}
-                disabled={conmutandoMasivo || metricas.revisadosCount === 0}
-                className="py-1 px-2 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-[10px] rounded-lg transition-all disabled:opacity-40 truncate"
-                title="Limpiar revisión de las facturas revisadas no enviadas"
-              >
-                Limpiar
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => handleRevisarMasivo(false)}
+                  disabled={conmutandoMasivo || metricas.revisadosCount === 0}
+                  className="py-1 px-2 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-[10px] rounded-lg transition-all disabled:opacity-40 truncate"
+                  title="Limpiar revisión de las facturas revisadas no enviadas"
+                >
+                  Limpiar
+                </button>
+              </div>
+            )}
           </div>
+        </div>
+      </div>
+
+      {/* ==================================================================== */}
+      {/* FILTROS POR MES Y CONTROLES ADICIONALES */}
+      {/* ==================================================================== */}
+      <div className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-gray-100 shadow-sm shrink-0 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 shrink-0 flex items-center gap-1">
+            <Calendar size={12} className="text-teal-600" />
+            <span>Emisión:</span>
+          </span>
+          {listaMeses.map((m) => (
+            <button
+              key={`${m.clave}-${m.anio || 'all'}`}
+              type="button"
+              onClick={() => setMesFiltro(m.clave)}
+              className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${mesFiltro === m.clave
+                  ? 'bg-teal-600 text-white shadow-sm shadow-teal-600/20'
+                  : 'bg-gray-50 text-gray-500 hover:bg-gray-100'
+                }`}
+            >
+              {m.etiqueta}
+            </button>
+          ))}
+        </div>
+
+        {/* Botón para Cargar Todos los Registros en Paralelo */}
+        <div className="shrink-0 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={cargarTodasLasPaginasEnParalelo}
+            disabled={cargandoTodosParalelo || cargando}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[10px] font-black uppercase tracking-wider transition-all disabled:opacity-50"
+            title="Descargar y combinar en paralelo todas las páginas desde el servidor"
+          >
+            <RefreshCw size={11} className={cargandoTodosParalelo ? 'animate-spin text-teal-600' : ''} />
+            <span>{cargandoTodosParalelo ? 'Cargando todo...' : 'Obtener Todos'}</span>
+          </button>
         </div>
       </div>
 
@@ -1283,36 +1477,32 @@ const RegistroFacturasMayores = () => {
             <button
               type="button"
               onClick={() => setFiltroEstado('TODOS')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
-                filtroEstado === 'TODOS' ? 'bg-white text-brand-dark shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-2.5 py-1 rounded-lg transition-all ${filtroEstado === 'TODOS' ? 'bg-white text-brand-dark shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
-              Todos ({gastos.length})
+              Todos ({metricas.cantidad})
             </button>
             <button
               type="button"
               onClick={() => setFiltroEstado('PENDIENTES')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
-                filtroEstado === 'PENDIENTES' ? 'bg-amber-500 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-2.5 py-1 rounded-lg transition-all ${filtroEstado === 'PENDIENTES' ? 'bg-amber-500 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
               Falta Revisar ({metricas.pendientesCount})
             </button>
             <button
               type="button"
               onClick={() => setFiltroEstado('REVISADOS')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
-                filtroEstado === 'REVISADOS' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-2.5 py-1 rounded-lg transition-all ${filtroEstado === 'REVISADOS' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
               Revisados ({metricas.revisadosCount})
             </button>
             <button
               type="button"
               onClick={() => setFiltroEstado('ENVIADOS')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
-                filtroEstado === 'ENVIADOS' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
-              }`}
+              className={`px-2.5 py-1 rounded-lg transition-all ${filtroEstado === 'ENVIADOS' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
             >
               Enviados ({metricas.enviadosCount})
             </button>
@@ -1426,11 +1616,10 @@ const RegistroFacturasMayores = () => {
               return (
                 <div
                   key={g.id}
-                  className={`p-3 rounded-2xl border transition-all shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    estaSeleccionado
+                  className={`p-3 rounded-2xl border transition-all shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${estaSeleccionado
                       ? 'bg-brand-light/40 border-brand-primary'
                       : 'bg-white hover:bg-blue-50/20 border-gray-100 hover:border-brand-primary/30'
-                  }`}
+                    }`}
                 >
                   {/* Info principal: Checkbox, Ícono, N° Factura, Proveedor y Área */}
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -1456,11 +1645,10 @@ const RegistroFacturasMayores = () => {
                           {g.nro_factura}
                         </span>
                         <span
-                          className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-lg border ${
-                            esCredito
+                          className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-lg border ${esCredito
                               ? 'bg-rose-50 text-rose-800 border-rose-200'
                               : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          }`}
+                            }`}
                         >
                           {g.tipo_pago}
                         </span>
@@ -1516,34 +1704,46 @@ const RegistroFacturasMayores = () => {
                     </div>
 
                     {/* Botón Switch de Revisión */}
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleRevisado(g, e)}
-                      disabled={esEnviado || conmutandoId === g.id || conmutandoMasivo}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all ${
-                        esEnviado
-                          ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                          : esRevisado
-                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
-                      }`}
-                      title={
-                        esEnviado
-                          ? (detalleEnvio || 'Factura ya enviada/descargada')
-                          : esRevisado
-                          ? (detalleRevision ? `${detalleRevision} • Clic para desmarcar` : 'Clic para desmarcar revisión')
-                          : 'Clic para marcar como revisada'
-                      }
-                    >
-                      {conmutandoId === g.id ? (
-                        <RefreshCw size={13} className="animate-spin text-amber-600" />
-                      ) : esRevisado ? (
-                        <CheckCircle2 size={13} className="text-emerald-600" />
-                      ) : (
-                        <Clock size={13} className="text-amber-600" />
-                      )}
-                      <span>{esRevisado ? 'Revisado' : 'Falta Revisar'}</span>
-                    </button>
+                    {!esSoloRegistro && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleRevisado(g, e)}
+                        disabled={esEnviado || conmutandoId === g.id || conmutandoMasivo}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all ${esEnviado
+                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                            : esRevisado
+                              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
+                          }`}
+                        title={
+                          esEnviado
+                            ? (detalleEnvio || 'Factura ya enviada/descargada')
+                            : esRevisado
+                              ? (detalleRevision ? `${detalleRevision} • Clic para desmarcar` : 'Clic para desmarcar revisión')
+                              : 'Clic para marcar como revisada'
+                        }
+                      >
+                        {conmutandoId === g.id ? (
+                          <RefreshCw size={13} className="animate-spin text-amber-600" />
+                        ) : esRevisado ? (
+                          <CheckCircle2 size={13} className="text-emerald-600" />
+                        ) : (
+                          <Clock size={13} className="text-amber-600" />
+                        )}
+                        <span>{esRevisado ? 'Revisado' : 'Falta Revisar'}</span>
+                      </button>
+                    )}
+
+                    {esSoloRegistro && (
+                      <span
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold ${
+                          esRevisado ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {esRevisado ? <CheckCircle2 size={13} /> : <Clock size={13} />}
+                        <span>{esRevisado ? 'Revisado' : 'Pendiente'}</span>
+                      </span>
+                    )}
 
                     <div className="flex items-center gap-1">
                       {g.adjunto ? (
@@ -1559,7 +1759,7 @@ const RegistroFacturasMayores = () => {
                         <span className="text-xs text-gray-300 px-1">—</span>
                       )}
 
-                      {!esEnviado && (
+                      {!esEnviado && !esSoloRegistro && (
                         <>
                           <button
                             type="button"
@@ -1590,30 +1790,55 @@ const RegistroFacturasMayores = () => {
       </div>
 
       {/* ==================================================================== */}
-      {/* PAGINACIÓN COMPACTA INFERIOR */}
+      {/* PAGINACIÓN COMPACTA INFERIOR Y AVISO DE CARGA */}
       {/* ==================================================================== */}
-      {totalRegistros > limitePorPagina && (
-        <div className="bg-white px-3 py-2 rounded-xl border border-gray-100 flex items-center justify-between text-xs text-gray-500 shrink-0">
-          <span>{gastos.length} de {totalRegistros} facturas</span>
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => cargarOtrosGastos(paginaActual - 1)}
-              disabled={paginaActual <= 1 || cargando}
-              className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
-            >
-              <ChevronLeft size={15} />
-            </button>
-            <span className="font-bold text-gray-700">Pág. {paginaActual}</span>
-            <button
-              onClick={() => cargarOtrosGastos(paginaActual + 1)}
-              disabled={paginaActual * limitePorPagina >= totalRegistros || cargando}
-              className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
+      <div className="bg-white px-3.5 py-2.5 rounded-2xl border border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-500 shrink-0 shadow-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-gray-700">
+            Mostrando {registrosFiltrados.length} {totalRegistros > 0 ? `de ${totalRegistros}` : ''} facturas
+          </span>
+          {totalRegistros > 100 && gastos.length < totalRegistros && (
+            <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-bold">
+              Top 100 por página
+            </span>
+          )}
         </div>
-      )}
+
+        <div className="flex items-center gap-2">
+          {totalRegistros > limitePorPagina && (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => cargarOtrosGastos(paginaActual - 1)}
+                disabled={paginaActual <= 1 || cargando}
+                className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
+                title="Página anterior"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <span className="font-bold text-gray-700 px-1">Pág. {paginaActual}</span>
+              <button
+                onClick={() => cargarOtrosGastos(paginaActual + 1)}
+                disabled={paginaActual * limitePorPagina >= totalRegistros || cargando}
+                className="p-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-30"
+                title="Página siguiente"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          )}
+
+          {totalRegistros > 100 && gastos.length < totalRegistros && (
+            <button
+              type="button"
+              onClick={cargarTodasLasPaginasEnParalelo}
+              disabled={cargandoTodosParalelo || cargando}
+              className="text-[10px] font-black uppercase tracking-wider text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-xl transition-all"
+            >
+              {cargandoTodosParalelo ? 'Cargando...' : 'Ver Todos'}
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* ==================================================================== */}
       {/* MODAL RESPONSIVO CON ASISTENTE POR PASOS (MOBILE-FIRST) */}
@@ -1657,11 +1882,10 @@ const RegistroFacturasMayores = () => {
               <button
                 type="button"
                 onClick={() => setPasoFormulario(1)}
-                className={`py-1.5 rounded-lg transition-all ${
-                  pasoFormulario === 1
+                className={`py-1.5 rounded-lg transition-all ${pasoFormulario === 1
                     ? 'bg-brand-primary text-white shadow-xs'
                     : 'text-gray-500 hover:text-brand-dark'
-                }`}
+                  }`}
               >
                 1. Comprobante & Entidades
               </button>
@@ -1670,11 +1894,10 @@ const RegistroFacturasMayores = () => {
                 onClick={() => {
                   if (validarPaso1()) setPasoFormulario(2);
                 }}
-                className={`py-1.5 rounded-lg transition-all ${
-                  pasoFormulario === 2
+                className={`py-1.5 rounded-lg transition-all ${pasoFormulario === 2
                     ? 'bg-brand-primary text-white shadow-xs'
                     : 'text-gray-500 hover:text-brand-dark'
-                }`}
+                  }`}
               >
                 2. Importe & Sustento
               </button>
@@ -1778,13 +2001,12 @@ const RegistroFacturasMayores = () => {
                         {/* Mensaje de consulta SUNAT o advertencia */}
                         {avisoRucProveedor && (
                           <div
-                            className={`p-2 rounded-lg border text-[11px] font-semibold leading-relaxed animate-fade-in flex items-start gap-1.5 ${
-                              avisoRucProveedor.tipo === 'error'
+                            className={`p-2 rounded-lg border text-[11px] font-semibold leading-relaxed animate-fade-in flex items-start gap-1.5 ${avisoRucProveedor.tipo === 'error'
                                 ? 'bg-red-50 text-red-700 border-red-200'
                                 : avisoRucProveedor.tipo === 'advertencia'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            }`}
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
                           >
                             <AlertCircle size={13} className="shrink-0 mt-0.5" />
                             <span>{avisoRucProveedor.texto}</span>
@@ -1889,22 +2111,20 @@ const RegistroFacturasMayores = () => {
                       <button
                         type="button"
                         onClick={() => setFormData({ ...formData, tipo_pago: 'AL CONTADO', fecha_expiracion: '' })}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                          formData.tipo_pago === 'AL CONTADO'
+                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${formData.tipo_pago === 'AL CONTADO'
                             ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
                             : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                        }`}
+                          }`}
                       >
                         AL CONTADO
                       </button>
                       <button
                         type="button"
                         onClick={() => setFormData({ ...formData, tipo_pago: 'CREDITO' })}
-                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                          formData.tipo_pago === 'CREDITO'
+                        className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${formData.tipo_pago === 'CREDITO'
                             ? 'bg-rose-50 border-rose-500 text-rose-800'
                             : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                        }`}
+                          }`}
                       >
                         CRÉDITO
                       </button>
@@ -1994,8 +2214,8 @@ const RegistroFacturasMayores = () => {
                           {formData.adjunto instanceof File
                             ? formData.adjunto.name
                             : gastoSeleccionado?.adjunto
-                            ? 'Cambiar comprobante actual'
-                            : 'Seleccionar archivo'}
+                              ? 'Cambiar comprobante actual'
+                              : 'Seleccionar archivo'}
                         </span>
                         <input
                           type="file"

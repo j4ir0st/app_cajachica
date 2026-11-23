@@ -30,7 +30,10 @@ import {
   Send,
   Edit2,
   RotateCcw,
-  AlertTriangle
+  AlertTriangle,
+  CheckSquare,
+  Square,
+  Loader2
 } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
 import { useCatalogoStore } from '../store/catalogoStore';
@@ -77,6 +80,30 @@ const formatearFechaCorta = (fechaStr) => {
   return fechaStr;
 };
 
+/**
+ * Genera dinámicamente los últimos 12 meses finalizando en el mes actual.
+ */
+const generarMesesDinamicos = () => {
+  const nombresMeses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'];
+  const resultado = [{ clave: 'TODOS', etiqueta: 'Todos' }];
+  const fechaActual = new Date();
+  const anioActual = fechaActual.getFullYear();
+  const mesActualIndex = fechaActual.getMonth(); // 0 a 11
+
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(anioActual, mesActualIndex - i, 1);
+    const numMes = String(d.getMonth() + 1).padStart(2, '0');
+    const anio = d.getFullYear();
+    const etiqueta = `${nombresMeses[d.getMonth()]} ${anio !== anioActual ? `'${String(anio).slice(-2)}` : ''}`.trim();
+    resultado.push({
+      clave: numMes,
+      anio: anio,
+      etiqueta,
+    });
+  }
+  return resultado;
+};
+
 // ============================================================================
 // COMPONENTE PRINCIPAL: BALANCE SEMANAL
 // ============================================================================
@@ -91,10 +118,13 @@ const BalanceSemanal = () => {
     return esGerenteOperaciones(user) || esSuperusuario(user);
   }, [user]);
 
+  // Lista de meses rotativos dinámicos
+  const listaMeses = useMemo(() => generarMesesDinamicos(), []);
+
   // Protección estricta: Solo Gerencias (Operaciones o Finanzas) y Superusuario
   useEffect(() => {
     if (user && !puedeAccederBalanceSemanal(user)) {
-      navigate('/dashboard', { replace: true });
+      navigate('/mis-solicitudes', { replace: true });
     }
   }, [user, navigate]);
 
@@ -109,11 +139,18 @@ const BalanceSemanal = () => {
   const [pagina, setPagina] = useState(1);
   const [haySiguiente, setHaySiguiente] = useState(false);
   const [cargandoMas, setCargandoMas] = useState(false);
+  const [totalRegistrosBD, setTotalRegistrosBD] = useState(0);
   const centinelaRef = useRef(null);
+  const semanaSeleccionadaRef = useRef(semanaSeleccionada);
 
-  // Filtros y Búsqueda
+  useEffect(() => {
+    semanaSeleccionadaRef.current = semanaSeleccionada;
+  }, [semanaSeleccionada]);
+
+  // Filtros y Búsqueda (Filtro por reembolso: 'PENDIENTES', 'REEMBOLSADOS', 'TODOS')
   const [busqueda, setBusqueda] = useState('');
   const [mesFiltro, setMesFiltro] = useState('TODOS');
+  const [filtroReembolso, setFiltroReembolso] = useState('PENDIENTES'); // 'PENDIENTES' | 'REEMBOLSADOS' | 'TODOS'
   const [buscandoRemoto, setBuscandoRemoto] = useState(false);
 
   // Modales y Auditoría de Comprobantes
@@ -129,21 +166,48 @@ const BalanceSemanal = () => {
   const [enviandoCorreo, setEnviandoCorreo] = useState(false);
   const [mostrarModalRevertir, setMostrarModalRevertir] = useState(false);
   const [revirtiendoCierre, setRevirtiendoCierre] = useState(false);
+  const [actualizandoReembolso, setActualizandoReembolso] = useState(false);
   const [correoDestinatarios, setCorreoDestinatarios] = useState('jdcastillo@surgicorperu.com');
   const [correoMensaje, setCorreoMensaje] = useState(
     'Estimada Jessica,\n\nAdjunto el reporte de cierre semanal de Caja Chica con el desglose en Excel y PDF correspondiente para su respectiva revisión y trámite de reembolso.\n\nSaludos cordiales.'
   );
 
   // ============================================================================
-  // CARGA DE SALDOS SEMANALES (INFINITE SCROLL CON TOP=10)
+  // CARGA DE SALDOS SEMANALES CON FILTROS EN SERVIDOR (INFINITE SCROLL CON TOP=10)
   // ============================================================================
 
-  const cargarSaldosSemanales = async (mantenerSeleccion = false) => {
+  const construirParametrosQuery = useCallback((pag = 1) => {
+    const params = new URLSearchParams();
+    params.append('format', 'json');
+    params.append('page', String(pag));
+    params.append('top', '10');
+    params.append('ordering', '-fecha_fin');
+
+    // Filtro por Reembolso en BD
+    if (filtroReembolso === 'PENDIENTES') {
+      params.append('reembolsado', 'false');
+    } else if (filtroReembolso === 'REEMBOLSADOS') {
+      params.append('reembolsado', 'true');
+    }
+
+    // Filtro por Mes en BD (si es distinto a 'TODOS')
+    if (mesFiltro !== 'TODOS') {
+      params.append('mes', mesFiltro);
+      const mesItem = listaMeses.find((m) => m.clave === mesFiltro);
+      if (mesItem?.anio) {
+        params.append('anio', String(mesItem.anio));
+      }
+    }
+
+    return params;
+  }, [filtroReembolso, mesFiltro, listaMeses]);
+
+  const cargarSaldosSemanales = useCallback(async (mantenerSeleccion = false) => {
     setCargandoSemanas(true);
     setPagina(1);
     try {
-      // Consultar endpoint oficial según GUIA_FRONTEND.md: /RC_SaldoSemanal/?format=json&page=1&top=10&ordering=-fecha_fin
-      const res = await fetchAuth(`${API_URL}/RC_SaldoSemanal/?format=json&page=1&top=10&ordering=-fecha_fin`);
+      const params = construirParametrosQuery(1);
+      const res = await fetchAuth(`${API_URL}/RC_SaldoSemanal/?${params.toString()}`);
       if (!res.ok) {
         const errorDetallado = await extraerMensajeError(res);
         throw new Error(errorDetallado);
@@ -152,9 +216,13 @@ const BalanceSemanal = () => {
       const data = await res.json();
       const lista = data.results ?? (Array.isArray(data) ? data : []);
       setSaldosSemanales(lista);
+      setTotalRegistrosBD(data.count ?? lista.length);
       setHaySiguiente(Boolean(data.next));
-      if (lista.length > 0 && (!semanaSeleccionada || !mantenerSeleccion)) {
+      if (lista.length > 0 && (!semanaSeleccionadaRef.current || !mantenerSeleccion)) {
         setSemanaSeleccionada(lista[0]);
+      } else if (lista.length === 0) {
+        setSemanaSeleccionada(null);
+        setRequerimientosSemana([]);
       }
       console.log(`[BalanceSemanal] ✅ Cargadas ${lista.length} semanas de balance.`);
     } catch (err) {
@@ -170,14 +238,15 @@ const BalanceSemanal = () => {
     } finally {
       setCargandoSemanas(false);
     }
-  };
+  }, [construirParametrosQuery]);
 
   const cargarMasSemanas = useCallback(async () => {
     if (cargandoMas || !haySiguiente) return;
     setCargandoMas(true);
     const siguientePagina = pagina + 1;
     try {
-      const res = await fetchAuth(`${API_URL}/RC_SaldoSemanal/?format=json&page=${siguientePagina}&top=10&ordering=-fecha_fin`);
+      const params = construirParametrosQuery(siguientePagina);
+      const res = await fetchAuth(`${API_URL}/RC_SaldoSemanal/?${params.toString()}`);
       if (!res.ok) {
         const errorDetallado = await extraerMensajeError(res);
         throw new Error(errorDetallado);
@@ -200,7 +269,7 @@ const BalanceSemanal = () => {
     } finally {
       setCargandoMas(false);
     }
-  }, [cargandoMas, haySiguiente, pagina]);
+  }, [cargandoMas, haySiguiente, pagina, construirParametrosQuery]);
 
   // Observer para Scroll Infinito en el panel de semanas
   useEffect(() => {
@@ -221,71 +290,64 @@ const BalanceSemanal = () => {
 
   useEffect(() => {
     cargarSaldosSemanales();
-  }, []);
+  }, [cargarSaldosSemanales]);
 
   // Cargar requerimientos de la semana cuando cambia la semana seleccionada
   useEffect(() => {
     if (!semanaSeleccionada) return;
 
-    if (
-      Array.isArray(semanaSeleccionada.requerimientos) &&
-      semanaSeleccionada.requerimientos.length > 0 &&
-      typeof semanaSeleccionada.requerimientos[0] === 'object'
-    ) {
-      setRequerimientosSemana(semanaSeleccionada.requerimientos);
-    } else {
-      const cargarRequerimientosDeSemana = async () => {
-        setCargandoRequerimientos(true);
-        try {
-          let paramQuery = '';
-          if (semanaSeleccionada.requerimientos) {
-            const idsStr = Array.isArray(semanaSeleccionada.requerimientos)
-              ? semanaSeleccionada.requerimientos.join(',')
-              : String(semanaSeleccionada.requerimientos);
-            paramQuery = `id__in=${idsStr}`;
-          } else {
-            paramQuery = `saldo_semanal_id=${semanaSeleccionada.id}`;
-          }
-
-          const res = await fetchAuth(
-            `${API_URL}/Requerimiento_CajaChica/?format=json&${paramQuery}`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            const lista = data.results ?? data;
-            const ordenadas = Array.isArray(lista) ? lista : [];
-            setRequerimientosSemana(ordenadas);
-            console.log(`[BalanceSemanal] ✅ Cargados ${ordenadas.length} requerimientos para la semana ${semanaSeleccionada.codigo_cierre || semanaSeleccionada.id}.`);
-          } else {
-            // Reintento con filtro directo alternativo
-            const resAlt = await fetchAuth(
-              `${API_URL}/Requerimiento_CajaChica/?format=json&saldo_semanal_id=${semanaSeleccionada.id}`
-            );
-            if (resAlt.ok) {
-              const dataAlt = await resAlt.json();
-              const listaAlt = dataAlt.results ?? dataAlt;
-              const ordenadasAlt = Array.isArray(listaAlt) ? listaAlt : [];
-              setRequerimientosSemana(ordenadasAlt);
-              console.log(`[BalanceSemanal] ✅ Cargados ${ordenadasAlt.length} requerimientos para la semana ${semanaSeleccionada.codigo_cierre || semanaSeleccionada.id}.`);
-            } else {
-              const errorDetallado = await extraerMensajeError(res);
-              throw new Error(errorDetallado);
-            }
-          }
-        } catch (err) {
-          console.error(`[BalanceSemanal] ❌ Error al cargar requerimientos de la semana:`, err.message || err);
-          setRequerimientosSemana([]);
-          setNotificacion({
-            tipo: 'error',
-            titulo: 'Error al Cargar Requerimientos',
-            mensaje: err.message || 'No se pudieron obtener los requerimientos asociados.',
-          });
-        } finally {
-          setCargandoRequerimientos(false);
+    const cargarRequerimientosDeSemana = async () => {
+      setCargandoRequerimientos(true);
+      try {
+        let paramQuery = '';
+        if (semanaSeleccionada.requerimientos) {
+          const idsStr = Array.isArray(semanaSeleccionada.requerimientos)
+            ? semanaSeleccionada.requerimientos.map((r) => (typeof r === 'object' ? r.id : r)).join(',')
+            : String(semanaSeleccionada.requerimientos);
+          paramQuery = `id__in=${idsStr}`;
+        } else {
+          paramQuery = `saldo_semanal_id=${semanaSeleccionada.id}`;
         }
-      };
-      cargarRequerimientosDeSemana();
-    }
+
+        const res = await fetchAuth(
+          `${API_URL}/Requerimiento_CajaChica/?format=json&${paramQuery}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const lista = data.results ?? data;
+          const ordenadas = Array.isArray(lista) ? lista : [];
+          setRequerimientosSemana(ordenadas);
+          console.log(`[BalanceSemanal] ✅ Cargados ${ordenadas.length} requerimientos para la semana ${semanaSeleccionada.codigo_cierre || semanaSeleccionada.id}.`);
+        } else {
+          // Reintento con filtro directo alternativo
+          const resAlt = await fetchAuth(
+            `${API_URL}/Requerimiento_CajaChica/?format=json&saldo_semanal_id=${semanaSeleccionada.id}`
+          );
+          if (resAlt.ok) {
+            const dataAlt = await resAlt.json();
+            const listaAlt = dataAlt.results ?? dataAlt;
+            const ordenadasAlt = Array.isArray(listaAlt) ? listaAlt : [];
+            setRequerimientosSemana(ordenadasAlt);
+            console.log(`[BalanceSemanal] ✅ Cargados ${ordenadasAlt.length} requerimientos para la semana ${semanaSeleccionada.codigo_cierre || semanaSeleccionada.id}.`);
+          } else {
+            const errorDetallado = await extraerMensajeError(res);
+            throw new Error(errorDetallado);
+          }
+        }
+      } catch (err) {
+        console.error(`[BalanceSemanal] ❌ Error al cargar requerimientos de la semana:`, err.message || err);
+        setRequerimientosSemana([]);
+        setNotificacion({
+          tipo: 'error',
+          titulo: 'Error al Cargar Requerimientos',
+          mensaje: err.message || 'No se pudieron obtener los requerimientos asociados.',
+        });
+      } finally {
+        setCargandoRequerimientos(false);
+      }
+    };
+
+    cargarRequerimientosDeSemana();
   }, [semanaSeleccionada]);
 
   // Asegurar carga de comprobantes si el requerimiento no traía el detalle anidado
@@ -389,6 +451,62 @@ const BalanceSemanal = () => {
   };
 
   // ============================================================================
+  // GESTIÓN DE REEMBOLSO DE CIERRE SEMANAL (GERENTE DE OPERACIONES / SUPERUSUARIOS)
+  // ============================================================================
+
+  const alternarReembolsoSemana = async (semTarget) => {
+    const semanaAActualizar = semTarget || semanaSeleccionada;
+    if (!semanaAActualizar || actualizandoReembolso) return;
+
+    const nuevoEstado = !Boolean(semanaAActualizar.reembolsado);
+    setActualizandoReembolso(true);
+
+    try {
+      // 1. PATCH directo a RC_SaldoSemanal/<id>/
+      const res = await fetchAuth(`${API_URL}/RC_SaldoSemanal/${semanaAActualizar.id}/?format=json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reembolsado: nuevoEstado }),
+      });
+
+      if (!res.ok) {
+        const errorDetallado = await extraerMensajeError(res);
+        throw new Error(errorDetallado);
+      }
+
+      const saldoActualizado = await res.json();
+      const estadoFinal = Boolean(saldoActualizado?.reembolsado ?? nuevoEstado);
+
+      // Actualizar estado en la lista local de saldos semanales
+      setSaldosSemanales((prev) =>
+        prev.map((s) => (s.id === semanaAActualizar.id ? { ...s, ...saldoActualizado, reembolsado: estadoFinal } : s))
+      );
+
+      // Actualizar la semana seleccionada si coincide
+      if (semanaSeleccionada?.id === semanaAActualizar.id) {
+        setSemanaSeleccionada((prev) => ({ ...prev, ...saldoActualizado, reembolsado: estadoFinal }));
+      }
+
+      setNotificacion({
+        tipo: 'exito',
+        titulo: estadoFinal ? 'Semana Marcada como Reembolsada' : 'Semana Marcada como Pendiente',
+        mensaje: `El saldo ${semanaAActualizar.codigo_cierre || `#${semanaAActualizar.id}`} fue actualizado a: ${
+          estadoFinal ? 'Reembolsado por Tesorería' : 'Falta Reembolsar'
+        }.`,
+      });
+    } catch (err) {
+      console.error('[BalanceSemanal] ❌ Error al actualizar estado de reembolso:', err);
+      setNotificacion({
+        tipo: 'error',
+        titulo: 'Error al Cambiar Estado de Reembolso',
+        mensaje: err.message || 'No se pudo actualizar el estado de reembolso en el servidor.',
+      });
+    } finally {
+      setActualizandoReembolso(false);
+    }
+  };
+
+  // ============================================================================
   // REVERSIÓN DE CIERRE SEMANAL (GERENTE DE OPERACIONES / SUPERUSUARIOS)
   // ============================================================================
 
@@ -447,9 +565,15 @@ const BalanceSemanal = () => {
 
   const semanasFiltradas = useMemo(() => {
     return saldosSemanales.filter((sem) => {
+      // Filtro local de respaldo por reembolso
+      if (filtroReembolso === 'PENDIENTES' && Boolean(sem.reembolsado)) return false;
+      if (filtroReembolso === 'REEMBOLSADOS' && !Boolean(sem.reembolsado)) return false;
+
+      // Filtro local de respaldo por mes
       if (mesFiltro !== 'TODOS') {
-        const mesSemana = sem.fecha_inicio.slice(5, 7);
-        if (mesSemana !== mesFiltro) return false;
+        const fechaRef = sem.fecha_fin || sem.fecha_inicio || '';
+        const mesSemana = fechaRef.slice(5, 7);
+        if (mesSemana && mesSemana !== mesFiltro) return false;
       }
 
       if (busqueda.trim() !== '') {
@@ -467,7 +591,7 @@ const BalanceSemanal = () => {
 
       return true;
     });
-  }, [saldosSemanales, mesFiltro, busqueda]);
+  }, [saldosSemanales, mesFiltro, filtroReembolso, busqueda]);
 
   // Búsqueda Inteligente: En memoria primero; si no hay coincidencias o se busca por ID no cargado, consultar BD
   useEffect(() => {
@@ -1125,58 +1249,107 @@ const BalanceSemanal = () => {
       </div>
 
       {/* Barra de Filtros y Búsqueda */}
-      <div className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-gray-100 shadow-sm shrink-0 flex flex-col sm:flex-row items-center justify-between gap-2.5">
-        <div className="relative w-full sm:w-80">
-          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Buscar por código de cierre o ID..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            className="w-full bg-brand-light/40 border border-gray-100 focus:border-brand-primary rounded-xl pl-9 pr-24 py-1.5 text-xs font-bold text-brand-dark outline-none transition-colors placeholder:text-gray-400 placeholder:font-normal"
-          />
-          {buscandoRemoto && (
-            <div className="absolute right-8 top-1/2 -translate-y-1/2 flex items-center gap-1 text-[10px] font-bold text-brand-primary">
-              <RefreshCw size={11} className="animate-spin" />
-              <span className="hidden sm:inline">Consultando BD...</span>
-            </div>
-          )}
-          {busqueda && (
+      <div className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-gray-100 shadow-sm shrink-0 flex flex-col lg:flex-row items-center justify-between gap-2.5">
+        <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full lg:w-auto flex-1">
+          <div className="relative w-full sm:w-72">
+            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Buscar por código de cierre o ID..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              className="w-full bg-brand-light/40 border border-gray-100 focus:border-brand-primary rounded-xl pl-9 pr-24 py-1.5 text-xs font-bold text-brand-dark outline-none transition-colors placeholder:text-gray-400 placeholder:font-normal"
+            />
+            {buscandoRemoto && (
+              <div className="absolute right-8 top-1/2 -translate-y-1/2 flex items-center gap-1 text-[10px] font-bold text-brand-primary">
+                <RefreshCw size={11} className="animate-spin" />
+                <span className="hidden sm:inline">Consultando BD...</span>
+              </div>
+            )}
+            {busqueda && (
+              <button
+                onClick={() => setBusqueda('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {/* Filtro por Reembolso de Tesorería */}
+          <div className="flex items-center gap-1 bg-gray-100/70 p-1 rounded-xl w-full sm:w-auto shrink-0">
             <button
-              onClick={() => setBusqueda('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1"
+              type="button"
+              onClick={() => setFiltroReembolso('PENDIENTES')}
+              className={`flex-1 sm:flex-none px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                filtroReembolso === 'PENDIENTES'
+                  ? 'bg-amber-500 text-white shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+              title="Cierres de caja que aún no han sido reembolsados por Tesorería"
             >
-              <X size={13} />
+              Falta reembolsar
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setFiltroReembolso('REEMBOLSADOS')}
+              className={`flex-1 sm:flex-none px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                filtroReembolso === 'REEMBOLSADOS'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+              title="Cierres de caja reembolsados formalmente por Tesorería"
+            >
+              Reembolsados
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltroReembolso('TODOS')}
+              className={`flex-1 sm:flex-none px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                filtroReembolso === 'TODOS'
+                  ? 'bg-brand-primary text-white shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+              title="Ver todos los registros de balance (obtiene los últimos 10)"
+            >
+              Todos (10)
+            </button>
+          </div>
         </div>
 
-        {/* Filtro por Mes */}
-        <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto no-scrollbar">
+        {/* Filtro por Mes Dinámico */}
+        <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto no-scrollbar shrink-0">
           <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 shrink-0 hidden sm:inline">
             Mes:
           </span>
-          {[
-            { clave: 'TODOS', etiqueta: 'Todos' },
-            { clave: '10', etiqueta: 'Oct' },
-            { clave: '09', etiqueta: 'Set' },
-            { clave: '08', etiqueta: 'Ago' },
-            { clave: '07', etiqueta: 'Jul' },
-            { clave: '06', etiqueta: 'Jun' },
-          ].map((m) => (
+          {listaMeses.map((m) => (
             <button
-              key={m.clave}
+              key={`${m.clave}-${m.anio || 'all'}`}
               onClick={() => setMesFiltro(m.clave)}
-              className={`px-3 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${mesFiltro === m.clave
+              className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                mesFiltro === m.clave
                   ? 'bg-brand-primary text-white shadow-sm shadow-brand-primary/20'
                   : 'bg-gray-50 text-gray-500 hover:bg-gray-100'
-                }`}
+              }`}
             >
               {m.etiqueta}
             </button>
           ))}
         </div>
       </div>
+
+      {/* Aviso informativo cuando se selecciona "Todos" */}
+      {filtroReembolso === 'TODOS' && (
+        <div className="px-3.5 py-2 bg-blue-50/70 border border-blue-200/60 rounded-xl flex items-center justify-between text-[11px] text-blue-900 font-bold shrink-0 animate-fade-in">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+            <span>Mostrando los 10 últimos registros de balance semanal. Deslice hacia abajo en la lista para cargar los 10 siguientes automáticamente.</span>
+          </div>
+          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-blue-200/60 text-blue-800">
+            Top 10
+          </span>
+        </div>
+      )}
 
       {/* Contenedor Principal: Split Panel Desktop / Master-Detail Móvil */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0 overflow-hidden pb-2">
@@ -1250,6 +1423,42 @@ const BalanceSemanal = () => {
                         >
                           <Download size={13} />
                         </button>
+
+                        {puedeEditarRequerimientos && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              alternarReembolsoSemana(sem);
+                            }}
+                            disabled={actualizandoReembolso}
+                            className={`p-1 rounded-md transition-all hover:scale-110 active:scale-95 cursor-pointer ${
+                              seleccionada
+                                ? 'text-white/80 hover:text-white hover:bg-white/20'
+                                : sem.reembolsado
+                                ? 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
+                                : 'text-amber-500 hover:text-amber-600 hover:bg-amber-50'
+                            }`}
+                            title={sem.reembolsado ? 'Marcar como pendiente de reembolso' : 'Marcar como reembolsado por tesorería'}
+                          >
+                            {sem.reembolsado ? (
+                              <CheckSquare size={13} className="text-emerald-500" />
+                            ) : (
+                              <Square size={13} className="opacity-60" />
+                            )}
+                          </button>
+                        )}
+
+                        {Boolean(sem.reembolsado) && (
+                          <span
+                            className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md ${
+                              seleccionada ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                            title="Reembolsado por Tesorería"
+                          >
+                            Reembolsado
+                          </span>
+                        )}
                       </div>
 
                       <span className={`text-xs font-black ${seleccionada ? 'text-white' : 'text-brand-primary'}`}>
@@ -1288,13 +1497,17 @@ const BalanceSemanal = () => {
             )}
 
             {/* Centinela para Infinite Scroll */}
-            <div ref={centinelaRef} className="py-2 text-center">
-              {cargandoMas && (
+            <div ref={centinelaRef} className="py-2.5 text-center">
+              {cargandoMas ? (
                 <div className="flex items-center justify-center gap-1.5 py-1 text-[10px] text-brand-primary font-bold">
                   <div className="w-3 h-3 border-2 border-brand-primary border-t-transparent rounded-full animate-spin" />
                   <span>Cargando semanas anteriores...</span>
                 </div>
-              )}
+              ) : !haySiguiente && saldosSemanales.length > 0 ? (
+                <div className="py-2 text-[10px] text-gray-400 font-bold tracking-wider uppercase border-t border-gray-100">
+                  No hay más registros • Total cargado: {saldosSemanales.length} {totalRegistrosBD > 0 ? `de ${totalRegistrosBD}` : ''}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -1323,11 +1536,41 @@ const BalanceSemanal = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {/* Check / Botón de Reembolso para Gerencia de Operaciones y Superusuarios */}
+                    {puedeEditarRequerimientos && (
+                      <button
+                        type="button"
+                        onClick={() => alternarReembolsoSemana(semanaSeleccionada)}
+                        disabled={actualizandoReembolso}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95 border ${
+                          semanaSeleccionada.reembolsado
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                            : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                        }`}
+                        title={
+                          semanaSeleccionada.reembolsado
+                            ? 'Clic para marcar como FALTA REEMBOLSAR'
+                            : 'Clic para marcar como REEMBOLSADO POR TESORERÍA'
+                        }
+                      >
+                        {actualizandoReembolso ? (
+                          <Loader2 size={13} className="animate-spin text-brand-primary" />
+                        ) : semanaSeleccionada.reembolsado ? (
+                          <CheckSquare size={14} className="text-emerald-600" />
+                        ) : (
+                          <Square size={14} className="text-amber-600" />
+                        )}
+                        <span>
+                          {semanaSeleccionada.reembolsado ? 'Reembolsado' : 'Falta Reembolsar'}
+                        </span>
+                      </button>
+                    )}
+
                     {puedeEditarRequerimientos && (
                       <button
                         type="button"
                         onClick={() => setMostrarModalRevertir(true)}
-                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 text-rose-700 hover:text-rose-800 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+                        className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 hover:border-rose-300 text-rose-700 hover:text-rose-800 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
                         title="Revertir este cierre de caja y liberar los requerimientos a estado Liquidado (LQ)"
                       >
                         <RotateCcw size={12} className="shrink-0" />
@@ -1335,7 +1578,7 @@ const BalanceSemanal = () => {
                       </button>
                     )}
 
-                    <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200 flex items-center gap-1">
+                    <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1">
                       <ShieldCheck size={13} />
                       Cerrado
                     </span>

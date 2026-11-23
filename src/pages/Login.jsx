@@ -90,7 +90,7 @@ const Login = () => {
       } catch (e) {
         console.warn('No se pudo limpiar caché de subgastos:', e);
       }
-      navigate('/dashboard');
+      navigate('/mis-solicitudes');
 
     } catch (error) {
       console.error('Error de login:', error);
