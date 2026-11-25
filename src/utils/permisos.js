@@ -281,31 +281,32 @@ export const esMandoArea = (user) => {
 // EVALUACIÓN DE ACCESO POR PESTAÑA / RUTA
 // ============================================================================
 
+// Usuarios sin cargo de mando con acceso especial a Facturas Mayores (solo registro)
+const USUARIOS_ACCESO_ESPECIAL_FACTURAS = ['nmalasquez', 'ralvarez'];
+
 /**
  * Valida el acceso a Registro de Facturas S/. + (`/facturas-mayores`).
- * Exclusivo para: Gerente de Operaciones, Superusuario (`is_superuser`) y usuarios con permiso especial (ej: ldaga).
+ * Permitido para: Gerente de Operaciones, Superusuario (`is_superuser`), mandos de área
+ * (Jefes, Coordinadores y Supervisores) y usuarios con acceso especial.
  */
 export const puedeAccederRegistroFacturasMayor = (user) => {
   if (!user) return false;
   if (esSuperusuario(user)) return true;
   if (esGerenteOperaciones(user)) return true;
+  if (esMandoArea(user)) return true;
 
-  // Permiso especial de acceso para usuario ldaga (solo registrar nuevas facturas)
   const username = normalizarTexto(user.username || '');
-  if (username === 'ldaga') return true;
-
-  return false;
+  return USUARIOS_ACCESO_ESPECIAL_FACTURAS.includes(username);
 };
 
 /**
- * Determina si el usuario solo tiene permiso de solo registro en Facturas Mayores (no editar, no revisar, no exportar).
+ * Determina si el usuario solo puede ver y registrar nuevas facturas (no editar, eliminar, revisar, seleccionar ni exportar).
+ * Aplica a todos los que acceden a la vista, excepto Gerente de Operaciones y Superusuario.
  */
 export const esSoloRegistradorFacturas = (user) => {
   if (!user) return false;
   if (esSuperusuario(user) || esGerenteOperaciones(user)) return false;
-
-  const username = normalizarTexto(user.username || '');
-  return username === 'ldaga';
+  return puedeAccederRegistroFacturasMayor(user);
 };
 
 /**
