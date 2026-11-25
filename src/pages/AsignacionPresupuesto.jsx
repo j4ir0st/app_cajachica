@@ -1,863 +1,776 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Wallet,
   Plus,
   RefreshCw,
-  Search,
-  DollarSign,
   User,
-  Calendar,
-  AlertCircle,
-  TrendingDown,
-  Clock,
-  History,
-  CheckCircle2,
   X,
-  Building2,
-  PieChart,
   Banknote,
   Smartphone,
-  ArrowDownLeft,
-  CreditCard,
-  Layers
+  Pencil,
+  Eye,
+  Receipt,
+  Clock,
+  HandCoins,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
 } from 'lucide-react';
 import { fetchAuth, extraerMensajeError } from '../utils/fetchAuth';
 import { CLAVES_CATALOGO, leerDeCache, guardarEnCache } from '../utils/catalogoCache';
-import { esMandoArea, obtenerAreaLimpia, obtenerPuestoLimpio } from '../utils/permisos';
-import { normalizarTexto } from '../utils/reglasAccesos';
+import { obtenerAreaLimpia, obtenerPuestoLimpio } from '../utils/permisos';
 import Toast from '../components/Toast';
 import Combobox from '../components/Combobox';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const URL_ASIGNACIONES = `${API_URL}/RC_AsignacionPresupuesto`;
 
 // ==============================================================================
-// CONSTANTES DE ÁREAS ASIGNADAS AL GERENTE DE OPERACIONES
-// ==============================================================================
-const AREAS_OPERACIONES = [
-  'distribucion',
-  'atenciones',
-  'facturacion',
-  'almacenes',
-  'almacen',
-  'logistica inversa',
-  'desarrollo de software',
-  'sistemas'
-];
-
-// Opciones de tipo de asignación de presupuesto
-const TIPOS_ASIGNACION = [
-  { id: 'MANDOS', label: 'Presupuesto a Jefes / Coordinadores', descripcion: 'Entrega de fondos a supervisores para gastos operativos de su área' },
-  { id: 'EFECTIVO', label: 'Fondo en Caja (Efectivo Físico)', descripcion: 'Monto disponible en bóveda o caja física de Gerencia' },
-  { id: 'DIGITAL', label: 'Dinero en Cuenta / Yape (Digital)', descripcion: 'Fondos en cuenta de la empresa o billeteras digitales' },
-  { id: 'REPOSICION', label: 'Reposición Saldo Semanal Anterior', descripcion: 'Reembolso del total gastado en un cierre semanal anterior aún no devuelto' }
-];
-
-// ==============================================================================
-// FUNCIONES AUXILIARES DE FORMATEO Y PARSEO
+// CONSTANTES DEL CUADRE DE CAJA
 // ==============================================================================
 
-/**
- * Extrae el código en string del tipo de asignación recibido de DRF.
- * Soporta formato directo ("MANDOS") o diccionario ({ "MANDOS": "Presupuesto..." }).
- */
-const obtenerCodigoTipo = (tipo) => {
-  if (!tipo) return 'MANDOS';
-  if (typeof tipo === 'string') return tipo.trim().toUpperCase();
-  if (typeof tipo === 'object') {
-    const keys = Object.keys(tipo);
-    if (keys.length > 0) return String(keys[0]).trim().toUpperCase();
-  }
-  return 'MANDOS';
+const PRESUPUESTO_BASE_DEFECTO = 4000;
+const TOLERANCIA_CUADRE = 0.005;
+
+const FONDOS = {
+  BASE: { id: 'BASE', titulo: 'Presupuesto a Cuadrar' },
+  EFECTIVO: { id: 'EFECTIVO', titulo: 'Caja - Efectivo', icono: Banknote, color: 'emerald' },
+  DIGITAL: { id: 'DIGITAL', titulo: 'Caja - Yape', icono: Smartphone, color: 'blue' },
 };
 
-/**
- * Obtiene la etiqueta descriptiva del tipo de asignación para la UI.
- */
-const obtenerEtiquetaTipo = (tipo) => {
-  if (!tipo) return 'Presupuesto a Mando';
-  if (typeof tipo === 'object') {
-    const values = Object.values(tipo);
-    if (values.length > 0 && typeof values[0] === 'string') return values[0];
-  }
-  const codigo = obtenerCodigoTipo(tipo);
-  const match = TIPOS_ASIGNACION.find((t) => t.id === codigo);
-  return match ? match.label : 'Presupuesto a Mando';
+const MODOS_FONDO = [
+  { id: 'SUMAR', label: 'Sumar ingreso' },
+  { id: 'FIJAR', label: 'Corregir monto actual' },
+];
+
+const ORIGENES_ADELANTO = [
+  { id: 'EFECTIVO', label: 'Efectivo' },
+  { id: 'DIGITAL', label: 'Yape' },
+];
+
+// Clases completas por color (Tailwind no detecta clases armadas dinámicamente)
+const ESTILOS_COLOR = {
+  emerald: { texto: 'text-emerald-600', titulo: 'text-emerald-700', fondo: 'bg-emerald-50', barra: 'bg-emerald-500', borde: 'hover:border-emerald-300' },
+  blue: { texto: 'text-blue-600', titulo: 'text-blue-700', fondo: 'bg-blue-50', barra: 'bg-blue-500', borde: 'hover:border-blue-300' },
+  amber: { texto: 'text-amber-600', titulo: 'text-amber-700', fondo: 'bg-amber-50', barra: 'bg-amber-500', borde: 'hover:border-amber-300' },
+  slate: { texto: 'text-slate-600', titulo: 'text-slate-700', fondo: 'bg-slate-100', barra: 'bg-slate-400', borde: 'hover:border-slate-300' },
+  rose: { texto: 'text-rose-600', titulo: 'text-rose-700', fondo: 'bg-rose-50', barra: 'bg-rose-500', borde: 'hover:border-rose-300' },
 };
 
-const formatearSoles = (valor) => {
+// ==============================================================================
+// FUNCIONES AUXILIARES DE FORMATEO Y CÁLCULO
+// ==============================================================================
+
+const aNumero = (valor) => {
   const numero = parseFloat(valor);
-  if (isNaN(numero)) return 'S/ 0.00';
-  return `S/ ${numero.toFixed(2)}`;
+  return isNaN(numero) ? 0 : numero;
 };
 
-const formatearFechaHora = (cadenaFecha) => {
+const redondear = (valor) => Math.round(aNumero(valor) * 100) / 100;
+
+const formatearSoles = (valor) =>
+  `S/ ${aNumero(valor).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const formatearFecha = (cadenaFecha) => {
   if (!cadenaFecha) return '—';
-  try {
-    const d = new Date(cadenaFecha);
-    if (isNaN(d.getTime())) return String(cadenaFecha);
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  } catch {
-    return String(cadenaFecha);
+  const d = new Date(cadenaFecha);
+  if (isNaN(d.getTime())) return String(cadenaFecha);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+};
+
+const obtenerNombreUsuario = (u) =>
+  u?.full_name || `${u?.first_name || ''} ${u?.last_name || ''}`.trim() || u?.username || 'Usuario';
+
+const calcularPendienteAdelanto = (adelanto) =>
+  Math.max(0, aNumero(adelanto.monto_asignado) - aNumero(adelanto.monto_rendido));
+
+const describirDiferencia = (diferencia) => {
+  if (Math.abs(diferencia) < TOLERANCIA_CUADRE) {
+    return { texto: 'Caja cuadrada', clase: 'bg-emerald-50 text-emerald-700 border-emerald-200', icono: CheckCircle2 };
   }
+  if (diferencia > 0) {
+    return { texto: `Faltan ${formatearSoles(diferencia)}`, clase: 'bg-rose-50 text-rose-700 border-rose-200', icono: AlertTriangle };
+  }
+  return { texto: `Sobran ${formatearSoles(-diferencia)}`, clase: 'bg-amber-50 text-amber-700 border-amber-200', icono: AlertTriangle };
 };
 
 // ==============================================================================
-// COMPONENTE PRINCIPAL: ASIGNACIÓN DE PRESUPUESTO SEMANAL
+// COMPONENTES DE PRESENTACIÓN REUTILIZABLES
+// ==============================================================================
+
+const TarjetaKpi = ({ titulo, color = 'slate', icono: Icono, alClicIcono, tituloIcono, className = '', children }) => {
+  const estilos = ESTILOS_COLOR[color] || ESTILOS_COLOR.slate;
+  return (
+    <div className={`bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex flex-col justify-between gap-2 transition-all ${estilos.borde} ${className}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className={`text-[10px] font-black uppercase tracking-wider truncate ${estilos.titulo}`}>{titulo}</span>
+        {Icono && (
+          alClicIcono ? (
+            <button
+              type="button"
+              onClick={alClicIcono}
+              title={tituloIcono}
+              className={`p-1.5 rounded-lg ${estilos.fondo} ${estilos.texto} hover:scale-110 active:scale-95 transition-transform shrink-0`}
+            >
+              <Icono size={14} />
+            </button>
+          ) : (
+            <span className={`p-1.5 rounded-lg ${estilos.fondo} ${estilos.texto} shrink-0`}>
+              <Icono size={14} />
+            </span>
+          )
+        )}
+      </div>
+      {children}
+    </div>
+  );
+};
+
+const VentanaModal = ({ titulo, icono: Icono, alCerrar, children }) => (
+  <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-brand-dark/40 backdrop-blur-xs animate-fade-in">
+    <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-gray-100 overflow-hidden">
+      <div className="p-4 bg-brand-dark text-white flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          {Icono && <Icono size={18} className="text-brand-accent" />}
+          <h3 className="text-sm font-black tracking-tight">{titulo}</h3>
+        </div>
+        <button type="button" onClick={alCerrar} className="p-1 rounded-lg text-white/50 hover:text-white hover:bg-white/10">
+          <X size={18} />
+        </button>
+      </div>
+      <div className="p-4 space-y-3.5">{children}</div>
+    </div>
+  </div>
+);
+
+const CampoMonto = ({ etiqueta, valor, alCambiar, icono = Wallet, ayuda, autoFocus = false }) => {
+  const Icono = icono;
+  return (
+  <div>
+    <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">{etiqueta}</label>
+    <div className="relative">
+      <Icono size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-primary" />
+      <input
+        type="number"
+        step="0.01"
+        min="0"
+        placeholder="0.00"
+        autoFocus={autoFocus}
+        value={valor}
+        onChange={(e) => alCambiar(e.target.value)}
+        className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 text-sm font-black text-brand-dark focus:border-brand-primary outline-none"
+      />
+    </div>
+    {ayuda && <span className="text-[10px] text-gray-400 font-medium block mt-0.5">{ayuda}</span>}
+  </div>
+  );
+};
+
+const SelectorSegmentado = ({ opciones, valor, alCambiar }) => (
+  <div className="grid gap-1 p-1 bg-gray-100 rounded-xl" style={{ gridTemplateColumns: `repeat(${opciones.length}, minmax(0, 1fr))` }}>
+    {opciones.map((op) => (
+      <button
+        key={op.id}
+        type="button"
+        onClick={() => alCambiar(op.id)}
+        className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+          valor === op.id ? 'bg-white text-brand-primary shadow-sm' : 'text-gray-500 hover:text-gray-700'
+        }`}
+      >
+        {op.label}
+      </button>
+    ))}
+  </div>
+);
+
+const PieModal = ({ alCerrar, alConfirmar, guardando, textoConfirmar = 'Confirmar' }) => (
+  <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+    <button type="button" onClick={alCerrar} className="px-3 py-1.5 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-700 hover:bg-gray-50">
+      Cancelar
+    </button>
+    <button
+      type="button"
+      onClick={alConfirmar}
+      disabled={guardando}
+      className="px-4 py-1.5 rounded-xl bg-brand-primary hover:bg-brand-secondary text-white text-xs font-bold shadow-md shadow-brand-primary/20 disabled:opacity-50"
+    >
+      {guardando ? 'Guardando...' : textoConfirmar}
+    </button>
+  </div>
+);
+
+const FilaResumen = ({ etiqueta, valor, destacado = false }) => (
+  <div className="flex items-center justify-between text-xs">
+    <span className="font-bold text-gray-500">{etiqueta}</span>
+    <span className={`font-black ${destacado ? 'text-brand-dark text-sm' : 'text-gray-700'}`}>{valor}</span>
+  </div>
+);
+
+// ==============================================================================
+// MODALES DE ACCIÓN
+// ==============================================================================
+
+const ModalFondo = ({ tipo, montoActual, guardando, alCerrar, alConfirmar, notificarError }) => {
+  const esBase = tipo === FONDOS.BASE.id;
+  const [modo, setModo] = useState(esBase ? 'FIJAR' : 'SUMAR');
+  const [monto, setMonto] = useState(esBase ? String(montoActual) : '');
+  const montoNum = aNumero(monto);
+  const montoResultante = modo === 'SUMAR' ? montoActual + montoNum : montoNum;
+
+  const confirmar = () => {
+    if (monto === '' || montoNum < 0 || (modo === 'SUMAR' && montoNum === 0)) {
+      notificarError('Ingrese un monto válido.');
+      return;
+    }
+    alConfirmar({ tipo, modo, monto: montoNum });
+  };
+
+  return (
+    <VentanaModal titulo={FONDOS[tipo].titulo} icono={FONDOS[tipo].icono || Wallet} alCerrar={alCerrar}>
+      {!esBase && <SelectorSegmentado opciones={MODOS_FONDO} valor={modo} alCambiar={setModo} />}
+      <CampoMonto
+        etiqueta={esBase ? 'Monto que debe cuadrar (S/)' : modo === 'SUMAR' ? 'Monto a ingresar (S/)' : 'Monto real en caja (S/)'}
+        valor={monto}
+        alCambiar={setMonto}
+        icono={FONDOS[tipo].icono || Wallet}
+        autoFocus
+        ayuda={esBase ? `Por defecto ${formatearSoles(PRESUPUESTO_BASE_DEFECTO)}` : modo === 'FIJAR' ? 'Use esta opción tras contar el dinero (arqueo).' : 'Se suma al monto actual.'}
+      />
+      <div className="p-2.5 bg-brand-light/60 border border-brand-primary/20 rounded-xl space-y-1">
+        <FilaResumen etiqueta="Monto actual" valor={formatearSoles(montoActual)} />
+        <FilaResumen etiqueta="Quedará en" valor={formatearSoles(montoResultante)} destacado />
+      </div>
+      <PieModal alCerrar={alCerrar} alConfirmar={confirmar} guardando={guardando} />
+    </VentanaModal>
+  );
+};
+
+const ModalAdelanto = ({ opcionesUsuarios, cargandoUsuarios, fondos, guardando, alCerrar, alConfirmar, notificarError }) => {
+  const [responsableId, setResponsableId] = useState('');
+  const [monto, setMonto] = useState('');
+  const [origen, setOrigen] = useState(FONDOS.EFECTIVO.id);
+  const [motivo, setMotivo] = useState('');
+  const disponible = fondos[origen];
+
+  const confirmar = () => {
+    const montoNum = aNumero(monto);
+    if (!responsableId) {
+      notificarError('Seleccione el usuario al que se entrega el adelanto.');
+      return;
+    }
+    if (montoNum <= 0) {
+      notificarError('Ingrese un monto mayor a 0.');
+      return;
+    }
+    if (montoNum > disponible + TOLERANCIA_CUADRE) {
+      notificarError(`El monto supera lo disponible en ${FONDOS[origen].titulo} (${formatearSoles(disponible)}).`);
+      return;
+    }
+    alConfirmar({ responsableId, monto: montoNum, origen, motivo: motivo.trim() });
+  };
+
+  return (
+    <VentanaModal titulo="Nuevo Adelanto" icono={HandCoins} alCerrar={alCerrar}>
+      <div>
+        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
+          Usuario <span className="text-rose-500">*</span>
+        </label>
+        <Combobox
+          options={opcionesUsuarios}
+          value={responsableId}
+          onChange={(val) => setResponsableId(val ? String(val) : '')}
+          placeholder={cargandoUsuarios ? 'Cargando usuarios...' : 'Buscar usuario por nombre o área...'}
+          disabled={cargandoUsuarios}
+          icon={<User size={14} className="text-brand-primary" />}
+          emptyMessage="Sin usuarios disponibles (los que tienen un adelanto activo no aparecen)"
+        />
+      </div>
+      <div>
+        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Sale de</label>
+        <SelectorSegmentado opciones={ORIGENES_ADELANTO} valor={origen} alCambiar={setOrigen} />
+        <span className="text-[10px] text-gray-400 font-medium block mt-0.5">Disponible: {formatearSoles(disponible)}</span>
+      </div>
+      <CampoMonto etiqueta="Monto entregado (S/)" valor={monto} alCambiar={setMonto} icono={HandCoins} />
+      <div>
+        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Concepto</label>
+        <textarea
+          rows={2}
+          placeholder="Para qué se entrega el adelanto..."
+          value={motivo}
+          onChange={(e) => setMotivo(e.target.value)}
+          className="w-full px-3 py-1.5 rounded-xl border border-gray-200 text-xs focus:border-brand-primary outline-none resize-none font-medium"
+        />
+      </div>
+      <PieModal alCerrar={alCerrar} alConfirmar={confirmar} guardando={guardando} textoConfirmar="Entregar adelanto" />
+    </VentanaModal>
+  );
+};
+
+const ModalLiberar = ({ adelanto, guardando, alCerrar, alConfirmar, notificarError }) => {
+  const sugerido = calcularPendienteAdelanto(adelanto);
+  const [devuelto, setDevuelto] = useState(sugerido.toFixed(2));
+  const [destino, setDestino] = useState(adelanto.origen || FONDOS.EFECTIVO.id);
+  const descuadre = redondear(sugerido - aNumero(devuelto));
+
+  const confirmar = () => {
+    if (devuelto === '' || aNumero(devuelto) < 0) {
+      notificarError('Ingrese el monto devuelto (puede ser 0).');
+      return;
+    }
+    alConfirmar({ id: adelanto.id, montoDevuelto: aNumero(devuelto), destino });
+  };
+
+  return (
+    <VentanaModal titulo={`Liberar adelanto de ${adelanto.responsable_nombre}`} icono={HandCoins} alCerrar={alCerrar}>
+      <div className="p-2.5 bg-brand-light/60 border border-brand-primary/20 rounded-xl space-y-1">
+        <FilaResumen etiqueta="Asignado" valor={formatearSoles(adelanto.monto_asignado)} />
+        <FilaResumen etiqueta="Rendido (liquidado)" valor={formatearSoles(adelanto.monto_rendido)} />
+        <FilaResumen etiqueta="Debe devolver" valor={formatearSoles(sugerido)} destacado />
+      </div>
+      <CampoMonto etiqueta="Monto devuelto (S/)" valor={devuelto} alCambiar={setDevuelto} icono={Banknote} autoFocus />
+      <div>
+        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Ingresa a</label>
+        <SelectorSegmentado opciones={ORIGENES_ADELANTO} valor={destino} alCambiar={setDestino} />
+      </div>
+      {Math.abs(descuadre) >= TOLERANCIA_CUADRE && (
+        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-700 flex gap-2">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+          <span>
+            {descuadre > 0 ? `Faltan ${formatearSoles(descuadre)}` : `Sobran ${formatearSoles(-descuadre)}`} respecto a lo rendido.
+            La caja quedará descuadrada por esa diferencia.
+          </span>
+        </div>
+      )}
+      <PieModal alCerrar={alCerrar} alConfirmar={confirmar} guardando={guardando} textoConfirmar="Liberar adelanto" />
+    </VentanaModal>
+  );
+};
+
+const ModalNoReembolsados = ({ cierres, total, alCerrar, alIrABalance }) => (
+  <VentanaModal titulo="Cierres con reembolso pendiente" icono={Receipt} alCerrar={alCerrar}>
+    <div className="max-h-72 overflow-y-auto space-y-1.5">
+      {cierres.map((c) => (
+        <div key={c.id} className="flex items-center justify-between p-2.5 rounded-xl border border-gray-100 text-xs">
+          <div>
+            <span className="font-black text-brand-dark block">{c.codigo_cierre || `#${c.id}`}</span>
+            <span className="text-[10px] text-gray-400 font-medium">Cerrado al {formatearFecha(c.fecha_fin)}</span>
+          </div>
+          <span className="font-black text-rose-600">{formatearSoles(c.total_gasto)}</span>
+        </div>
+      ))}
+    </div>
+    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl">
+      <FilaResumen etiqueta="Total pendiente de reembolso" valor={formatearSoles(total)} destacado />
+    </div>
+    <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
+      <span className="text-[10px] text-gray-400 font-medium">Salen de la lista al marcarlos como reembolsados.</span>
+      <button
+        type="button"
+        onClick={alIrABalance}
+        className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-primary hover:bg-brand-secondary text-white text-xs font-bold shrink-0"
+      >
+        Balance Semanal <ArrowRight size={13} />
+      </button>
+    </div>
+  </VentanaModal>
+);
+
+// ==============================================================================
+// COMPONENTE PRINCIPAL: CUADRE DE CAJA
 // ==============================================================================
 
 const AsignacionPresupuesto = () => {
-  const [asignaciones, setAsignaciones] = useState([]);
+  const navigate = useNavigate();
+  const [estadoCaja, setEstadoCaja] = useState(null);
   const [cargando, setCargando] = useState(false);
-  const [usuarios, setUsuarios] = useState([]);
-  const [ultimoSaldoSemanal, setUltimoSaldoSemanal] = useState(null);
-  const [saldosSemanalesAnteriores, setSaldosSemanalesAnteriores] = useState([]);
-
-  // Estados del modal de asignación
-  const [modalAbierto, setModalAbierto] = useState(false);
   const [guardando, setGuardando] = useState(false);
-  const [formData, setFormData] = useState({
-    tipo_asignacion: 'MANDOS', // 'MANDOS' | 'EFECTIVO' | 'DIGITAL' | 'REPOSICION'
-    responsable_id: '',
-    monto_efectivo: '',
-    monto_digital: '',
-    saldo_anterior_id: '',
-    motivo: '',
-  });
-
-  // Notificaciones Toast
+  const [usuarios, setUsuarios] = useState([]);
+  const [cargandoUsuarios, setCargandoUsuarios] = useState(false);
+  const [modal, setModal] = useState(null); // { tipo: 'FONDO' | 'ADELANTO' | 'LIBERAR' | 'REEMBOLSOS', datos }
   const [notificacion, setNotificacion] = useState(null);
-  const mostrarMensaje = useCallback((mensaje, tipo = 'info', titulo = '') => {
-    setNotificacion({
-      tipo: tipo === 'error' ? 'error' : tipo === 'success' ? 'exito' : 'info',
-      titulo: titulo || (tipo === 'error' ? 'Error' : tipo === 'success' ? 'Operación Exitosa' : 'Aviso'),
-      mensaje,
-    });
+
+  const mostrarMensaje = useCallback((mensaje, tipo = 'info') => {
+    const titulos = { error: 'Error', exito: 'Operación Exitosa', info: 'Aviso' };
+    setNotificacion({ tipo, titulo: titulos[tipo], mensaje });
   }, []);
-
-  // Filtros
-  const [busqueda, setBusqueda] = useState('');
-  const [verHistorial, setVerHistorial] = useState(false);
+  const notificarError = useCallback((mensaje) => mostrarMensaje(mensaje, 'error'), [mostrarMensaje]);
+  const cerrarModal = useCallback(() => setModal(null), []);
 
   // ============================================================================
-  // CARGA DE DATOS (USUARIOS, ASIGNACIONES Y SALDOS SEMANALES)
+  // CARGA DE DATOS (UNA SOLA CONSULTA AL SERVIDOR)
   // ============================================================================
 
-  const cargarDatos = useCallback(async () => {
+  const cargarEstado = useCallback(async () => {
     setCargando(true);
     try {
-      // 1. Cargar usuarios activos
-      const enCache = leerDeCache(CLAVES_CATALOGO.usuarios);
-      let listaUsuarios = enCache || [];
-      if (!enCache || enCache.length === 0) {
-        const resUsers = await fetchAuth(`${API_URL}/users/?is_active=true&top=1000&format=json`);
-        if (resUsers.ok) {
-          const dataU = await resUsers.json();
-          listaUsuarios = dataU.results || dataU || [];
-          guardarEnCache(CLAVES_CATALOGO.usuarios, listaUsuarios);
-        }
-      }
-      setUsuarios(listaUsuarios);
-
-      // 2. Cargar saldos semanales (últimos para reposición y saldo vigente)
-      const resSaldo = await fetchAuth(`${API_URL}/RC_SaldoSemanal/?top=20&format=json&ordering=-fecha_fin`);
-      if (resSaldo.ok) {
-        const dataSaldo = await resSaldo.json();
-        const listaS = dataSaldo.results || dataSaldo || [];
-        if (listaS.length > 0) {
-          setUltimoSaldoSemanal(listaS[0]);
-          setSaldosSemanalesAnteriores(listaS);
-        }
-      }
-
-      // 3. Cargar Asignaciones de Presupuesto
-      const resAsig = await fetchAuth(`${API_URL}/RC_AsignacionPresupuesto/?top=500&format=json`);
-      if (resAsig.ok) {
-        const dataAsig = await resAsig.json();
-        const listaA = dataAsig.results || dataAsig || [];
-        setAsignaciones(listaA);
-      } else {
-        setAsignaciones([]);
-      }
+      const res = await fetchAuth(`${URL_ASIGNACIONES}/estado-caja/?format=json`);
+      if (!res.ok) throw new Error(await extraerMensajeError(res));
+      setEstadoCaja(await res.json());
     } catch (err) {
-      console.warn('[AsignacionPresupuesto] Error al cargar información:', err.message);
+      notificarError(err.message || 'No se pudo cargar el estado de la caja.');
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [notificarError]);
 
   useEffect(() => {
-    cargarDatos();
-  }, [cargarDatos]);
+    cargarEstado();
+  }, [cargarEstado]);
 
-  // Lista de usuarios que son Mandos (Jefes, Coordinadores, Supervisores)
-  // de las áreas asignadas al Gerente de Operaciones
-  const listaMandos = useMemo(() => {
-    if (!Array.isArray(usuarios)) return [];
-    return usuarios.filter((u) => {
-      if (!esMandoArea(u)) return false;
-      const area = obtenerAreaLimpia(u).toLowerCase();
-      return AREAS_OPERACIONES.some((ao) => area.includes(ao));
-    });
-  }, [usuarios]);
-
-  // Opciones para el Combobox de mandos
-  const opcionesMandos = useMemo(() => {
-    return listaMandos.map((u) => {
-      const nombreCompleto = u.full_name || `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.username;
-      const cargo = obtenerPuestoLimpio(u);
-      const area = obtenerAreaLimpia(u);
-      return {
-        value: String(u.id),
-        label: nombreCompleto,
-        descripcion: `${cargo ? cargo.toUpperCase() : 'MANDO'} • ${area ? area.toUpperCase() : 'OPERACIONES'}`,
-      };
-    });
-  }, [listaMandos]);
-
-  // Opciones de saldos semanales anteriores para reposición
-  const opcionesSaldosAnteriores = useMemo(() => {
-    return saldosSemanalesAnteriores.map((s) => {
-      const codigo = s.codigo_cierre || `#${s.id}`;
-      const gasto = parseFloat(s.total_gasto || 0);
-      const fechaF = s.fecha_fin ? s.fecha_fin.slice(0, 10) : '';
-      return {
-        value: String(s.id),
-        label: `Cierre ${codigo} — Total Gastado: ${formatearSoles(gasto)}`,
-        descripcion: `Fecha: ${fechaF || 'Semana previa'} • Saldo Final en Caja: ${formatearSoles(s.saldo_final || 0)}`,
-        gastoTotal: gasto,
-      };
-    });
-  }, [saldosSemanalesAnteriores]);
-
-  // Manejador al seleccionar un saldo anterior para autocompletar el monto de reposición con total_gasto
-  const manejarSeleccionarSaldoAnterior = (saldoId) => {
-    const seleccionado = saldosSemanalesAnteriores.find((s) => String(s.id) === String(saldoId));
-    if (seleccionado) {
-      const totalGasto = parseFloat(seleccionado.total_gasto || 0);
-      setFormData((prev) => ({
-        ...prev,
-        saldo_anterior_id: String(saldoId),
-        monto_efectivo: totalGasto > 0 ? totalGasto.toFixed(2) : prev.monto_efectivo,
-        monto_digital: '0.00',
-        motivo: `Reposición de efectivo gastado en cierre ${seleccionado.codigo_cierre || '#' + seleccionado.id} (${formatearSoles(totalGasto)})`,
-      }));
-    } else {
-      setFormData((prev) => ({ ...prev, saldo_anterior_id: String(saldoId) }));
+  // Los usuarios solo se cargan al abrir el modal de adelanto para no consultar de más
+  const cargarUsuarios = useCallback(async () => {
+    if (usuarios.length > 0) return;
+    const enCache = leerDeCache(CLAVES_CATALOGO.usuarios);
+    if (enCache?.length) {
+      setUsuarios(enCache);
+      return;
     }
-  };
+    setCargandoUsuarios(true);
+    try {
+      const res = await fetchAuth(`${API_URL}/users/?is_active=true&top=1000&format=json`);
+      if (!res.ok) throw new Error(await extraerMensajeError(res));
+      const data = await res.json();
+      const lista = data.results || data || [];
+      guardarEnCache(CLAVES_CATALOGO.usuarios, lista);
+      setUsuarios(lista);
+    } catch (err) {
+      notificarError(err.message || 'No se pudo cargar la lista de usuarios.');
+    } finally {
+      setCargandoUsuarios(false);
+    }
+  }, [usuarios.length, notificarError]);
 
-  // Métricas calculadas para los KPI de la semana vigente
-  const metricas = useMemo(() => {
-    const asignacionesVigentes = asignaciones.filter((a) => a.activo !== false && !a.cerrado);
-    let totalAsignado = 0;
-    let totalEfectivo = 0;
-    let totalDigital = 0;
-    let totalRendido = 0;
+  // ============================================================================
+  // MÉTRICAS DEL CUADRE
+  // ============================================================================
 
-    // Presupuestos según tipo
-    let totalCajaFisica = 0;
-    let totalCuentaDigital = 0;
-    let totalPresupuestoMandos = 0;
-    let totalReposiciones = 0;
+  const cuadre = useMemo(() => {
+    const fondos = estadoCaja?.fondos || {};
+    const adelantos = estadoCaja?.adelantos || [];
+    const cierresPendientes = estadoCaja?.no_reembolsados || [];
 
-    asignacionesVigentes.forEach((a) => {
-      const ef = parseFloat(a.monto_efectivo || 0);
-      const dig = parseFloat(a.monto_digital || 0);
-      const asig = parseFloat(a.monto_asignado || a.monto || (ef + dig) || 0);
+    const base = fondos.BASE ? aNumero(fondos.BASE.monto) : PRESUPUESTO_BASE_DEFECTO;
+    const efectivo = aNumero(fondos.EFECTIVO?.monto);
+    const digital = aNumero(fondos.DIGITAL?.monto);
+    const enAdelantos = adelantos.reduce((suma, a) => suma + calcularPendienteAdelanto(a), 0);
+    const sinCierre = aNumero(estadoCaja?.gastos_sin_cierre);
+    const noReembolsado = cierresPendientes.reduce((suma, c) => suma + aNumero(c.total_gasto), 0);
+    const real = efectivo + digital + enAdelantos + sinCierre + noReembolsado;
 
-      totalAsignado += asig;
-      totalEfectivo += ef;
-      totalDigital += dig;
-      totalRendido += parseFloat(a.monto_rendido || 0);
-
-      const tipo = obtenerCodigoTipo(a.tipo_asignacion);
-      if (tipo === 'EFECTIVO') totalCajaFisica += asig;
-      else if (tipo === 'DIGITAL') totalCuentaDigital += asig;
-      else if (tipo === 'REPOSICION') totalReposiciones += asig;
-      else totalPresupuestoMandos += asig;
-    });
-
-    const saldoDisponible = Math.max(0, totalAsignado - totalRendido);
     return {
-      totalAsignado,
-      totalEfectivo,
-      totalDigital,
-      totalRendido,
-      saldoDisponible,
-      totalCajaFisica,
-      totalCuentaDigital,
-      totalPresupuestoMandos,
-      totalReposiciones,
-      cantidadRegistros: asignacionesVigentes.length,
+      base,
+      real,
+      diferencia: redondear(base - real),
+      adelantos,
+      cierresPendientes,
+      componentes: [
+        { id: 'efectivo', etiqueta: 'Efectivo', monto: efectivo, color: 'emerald' },
+        { id: 'digital', etiqueta: 'Yape', monto: digital, color: 'blue' },
+        { id: 'adelantos', etiqueta: 'Adelantos', monto: enAdelantos, color: 'amber' },
+        { id: 'sinCierre', etiqueta: 'Sin cierre', monto: sinCierre, color: 'slate' },
+        { id: 'noReembolsado', etiqueta: 'No reembolsado', monto: noReembolsado, color: 'rose' },
+      ],
     };
-  }, [asignaciones]);
+  }, [estadoCaja]);
 
-  // Filtrado de la tabla según vigencia e input de búsqueda
-  const asignacionesFiltradas = useMemo(() => {
-    return asignaciones.filter((a) => {
-      if (!verHistorial && (a.activo === false || a.cerrado)) return false;
-      if (busqueda.trim()) {
-        const query = busqueda.toLowerCase().trim();
-        const respNombre = (a.responsable_nombre || a.responsable?.full_name || a.responsable?.username || '').toLowerCase();
-        const area = (a.area_nombre || a.area || '').toLowerCase();
-        const motivo = (a.motivo || '').toLowerCase();
-        const tipoTexto = typeof a.tipo_asignacion === 'object' && a.tipo_asignacion
-          ? Object.values(a.tipo_asignacion).join(' ').toLowerCase()
-          : String(a.tipo_asignacion || '').toLowerCase();
-        return respNombre.includes(query) || area.includes(query) || motivo.includes(query) || tipoTexto.includes(query);
-      }
-      return true;
-    });
-  }, [asignaciones, verHistorial, busqueda]);
+  const montosPorComponente = useMemo(
+    () => Object.fromEntries(cuadre.componentes.map((c) => [c.id, c.monto])),
+    [cuadre.componentes]
+  );
 
-  // Manejador para guardar una nueva asignación o fondo
-  const manejarGuardarAsignacion = async (e) => {
-    if (e) e.preventDefault();
+  const opcionesUsuarios = useMemo(() => {
+    const conAdelanto = new Set(cuadre.adelantos.map((a) => String(a.responsable_id)));
+    return usuarios
+      .filter((u) => !conAdelanto.has(String(u.id)))
+      .map((u) => {
+        const cargo = obtenerPuestoLimpio(u);
+        const area = obtenerAreaLimpia(u);
+        return {
+          value: String(u.id),
+          label: obtenerNombreUsuario(u),
+          sublabel: [cargo, area].filter(Boolean).join(' • ').toUpperCase(),
+        };
+      });
+  }, [usuarios, cuadre.adelantos]);
 
-    // 1. Si es asignación a mandos, requiere responsable obligatorio
-    if (formData.tipo_asignacion === 'MANDOS' && !formData.responsable_id) {
-      mostrarMensaje('Debe seleccionar a un jefe, coordinador o supervisor de área.', 'error');
-      return;
-    }
+  // ============================================================================
+  // ACCIONES CONTRA EL SERVIDOR
+  // ============================================================================
 
-    // 2. Si es reposición de saldo semanal anterior, requiere haber seleccionado la semana
-    if (formData.tipo_asignacion === 'REPOSICION' && !formData.saldo_anterior_id) {
-      mostrarMensaje('Debe seleccionar el cierre semanal anterior a reponer.', 'error');
-      return;
-    }
-
-    const efectivoNum = parseFloat(formData.monto_efectivo) || 0;
-    const digitalNum = parseFloat(formData.monto_digital) || 0;
-    const totalNum = efectivoNum + digitalNum;
-
-    if (totalNum <= 0) {
-      mostrarMensaje('Debe ingresar un importe mayor a 0 en efectivo o efectivo digital.', 'error');
-      return;
-    }
-
+  const ejecutarAccion = async (url, payload, mensajeExito) => {
     setGuardando(true);
     try {
-      const payload = {
-        tipo_asignacion: formData.tipo_asignacion,
-        responsable: formData.tipo_asignacion === 'MANDOS' ? formData.responsable_id : null,
-        monto_asignado: totalNum.toFixed(2),
-        monto_efectivo: efectivoNum.toFixed(2),
-        monto_digital: digitalNum.toFixed(2),
-        motivo: formData.motivo.trim() || `Registro de presupuesto (${formData.tipo_asignacion})`,
-        saldo_semanal: ultimoSaldoSemanal?.id || null,
-        saldo_anterior: formData.tipo_asignacion === 'REPOSICION' ? formData.saldo_anterior_id : null,
-      };
-
-      const res = await fetchAuth(`${API_URL}/RC_AsignacionPresupuesto/`, {
+      const res = await fetchAuth(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-
-      if (!res.ok) {
-        throw new Error(await extraerMensajeError(res));
-      }
-
-      mostrarMensaje('Presupuesto registrado correctamente.', 'success');
-      setModalAbierto(false);
-      setFormData({
-        tipo_asignacion: 'MANDOS',
-        responsable_id: '',
-        monto_efectivo: '',
-        monto_digital: '',
-        saldo_anterior_id: '',
-        motivo: '',
-      });
-      await cargarDatos();
+      if (!res.ok) throw new Error(await extraerMensajeError(res));
+      mostrarMensaje(mensajeExito, 'exito');
+      setModal(null);
+      await cargarEstado();
     } catch (err) {
-      mostrarMensaje(err.message || 'No se pudo registrar la asignación.', 'error');
+      notificarError(err.message || 'No se pudo completar la operación.');
     } finally {
       setGuardando(false);
     }
   };
 
+  const guardarFondo = ({ tipo, modo, monto }) =>
+    ejecutarAccion(
+      `${URL_ASIGNACIONES}/fijar-fondo/`,
+      { tipo, modo, monto: monto.toFixed(2) },
+      `${FONDOS[tipo].titulo} actualizado.`
+    );
+
+  const crearAdelanto = ({ responsableId, monto, origen, motivo }) =>
+    ejecutarAccion(
+      `${URL_ASIGNACIONES}/`,
+      {
+        tipo_asignacion: 'ADELANTO',
+        responsable: responsableId,
+        monto_asignado: monto.toFixed(2),
+        monto_efectivo: origen === FONDOS.EFECTIVO.id ? monto.toFixed(2) : '0.00',
+        monto_digital: origen === FONDOS.DIGITAL.id ? monto.toFixed(2) : '0.00',
+        motivo: motivo || 'Adelanto para gastos operativos',
+      },
+      'Adelanto registrado.'
+    );
+
+  const liberarAdelanto = ({ id, montoDevuelto, destino }) =>
+    ejecutarAccion(
+      `${URL_ASIGNACIONES}/${id}/liberar/`,
+      { monto_devuelto: montoDevuelto.toFixed(2), destino },
+      'Adelanto liberado.'
+    );
+
+  const abrirModalAdelanto = () => {
+    setModal({ tipo: 'ADELANTO' });
+    cargarUsuarios();
+  };
+
+  // ============================================================================
+  // RENDER
+  // ============================================================================
+
+  const estadoDiferencia = describirDiferencia(cuadre.diferencia);
+  const IconoDiferencia = estadoDiferencia.icono;
+  const escalaBarra = Math.max(cuadre.base, cuadre.real, 1);
+
   return (
-    <div className="flex flex-col h-full space-y-3 p-2 sm:p-4 animate-fade-in font-sans">
-      {/* Toast de Notificaciones */}
+    <div className="flex flex-col h-full space-y-3 p-2 sm:p-4 animate-fade-in font-sans overflow-y-auto">
       {notificacion && (
         <Toast
           tipo={notificacion.tipo}
           titulo={notificacion.titulo}
           mensaje={notificacion.mensaje}
-          onClose={() => setNotificacion(null)}
+          alCerrar={() => setNotificacion(null)}
         />
       )}
 
-      {/* Header de la vista */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-100 shadow-sm shrink-0">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-brand-primary/10 rounded-xl text-brand-primary">
-              <Wallet size={20} />
-            </div>
-            <div>
-              <h1 className="text-base sm:text-lg font-black text-brand-dark tracking-tight">
-                Control y Asignación de Presupuesto
-              </h1>
-              <p className="text-xs text-gray-400 font-medium">
-                Gestión de fondos en efectivo físico, cuenta bancaria/digital, entregas a jefes y reposiciones
-              </p>
-            </div>
+      {/* Encabezado */}
+      <div className="flex items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-100 shadow-sm shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="p-2 bg-brand-primary/10 rounded-xl text-brand-primary shrink-0">
+            <Wallet size={20} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-base sm:text-lg font-black text-brand-dark tracking-tight">Cuadre de Caja</h1>
+            <p className="text-xs text-gray-400 font-medium truncate">Dónde se encuentra cada sol del presupuesto de caja chica</p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={cargarDatos}
-            disabled={cargando}
-            className="p-2 rounded-xl border border-gray-200 hover:border-brand-primary text-gray-500 hover:text-brand-primary bg-white transition-all shadow-xs"
-            title="Recargar datos"
-          >
-            <RefreshCw size={15} className={cargando ? 'animate-spin text-brand-primary' : ''} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setFormData({
-                tipo_asignacion: 'MANDOS',
-                responsable_id: '',
-                monto_efectivo: '',
-                monto_digital: '',
-                saldo_anterior_id: '',
-                motivo: '',
-              });
-              setModalAbierto(true);
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-primary hover:bg-brand-secondary text-white text-xs font-black shadow-md shadow-brand-primary/20 transition-all hover:scale-102 active:scale-98"
-          >
-            <Plus size={16} strokeWidth={3} />
-            <span>Nueva Asignación</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={cargarEstado}
+          disabled={cargando}
+          className="p-2 rounded-xl border border-gray-200 hover:border-brand-primary text-gray-500 hover:text-brand-primary bg-white transition-all shrink-0"
+          title="Recargar"
+        >
+          <RefreshCw size={15} className={cargando ? 'animate-spin text-brand-primary' : ''} />
+        </button>
       </div>
 
-      {/* Tarjetas KPI de Saldo y Asignaciones Semanales */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0">
-        <div className="bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Fondos Registrados</span>
-            <span className="text-[10px] font-bold text-brand-primary bg-brand-light px-2 py-0.5 rounded-md">
-              {metricas.cantidadRegistros} reg.
-            </span>
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-xl font-black text-brand-dark block">
-              {formatearSoles(metricas.totalAsignado)}
-            </span>
-            <div className="flex items-center gap-2 text-[10px] font-bold text-gray-500 mt-1">
-              <span>Efec: {formatearSoles(metricas.totalEfectivo)}</span>
-              <span>•</span>
-              <span>Dig: {formatearSoles(metricas.totalDigital)}</span>
-            </div>
-          </div>
+      {cargando && !estadoCaja ? (
+        <div className="flex flex-col items-center justify-center py-16 space-y-3">
+          <div className="w-8 h-8 border-4 border-brand-primary border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">Cargando cuadre...</span>
         </div>
-
-        <div className="bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">En Caja (Efectivo Físico)</span>
-            <Banknote size={14} className="text-emerald-600" />
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-xl font-black text-emerald-600 block">
-              {formatearSoles(metricas.totalEfectivo)}
-            </span>
-            <span className="text-[10px] text-emerald-700 font-medium">
-              Dinero en efectivo / billetes disponibles
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-blue-700">Cuenta Bancaria / Yape</span>
-            <Smartphone size={14} className="text-blue-600" />
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-xl font-black text-blue-600 block">
-              {formatearSoles(metricas.totalDigital)}
-            </span>
-            <span className="text-[10px] text-blue-700 font-medium">
-              Efectivo digital / transferencias en cuenta
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white p-3.5 rounded-2xl border border-gray-100 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-amber-700">Asignado a Mandos</span>
-            <User size={14} className="text-amber-600" />
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-xl font-black text-amber-600 block">
-              {formatearSoles(metricas.totalPresupuestoMandos)}
-            </span>
-            <span className="text-[10px] text-amber-700 font-medium">
-              Entregado a jefes y coordinadores
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Barra de Filtros */}
-      <div className="bg-white p-2.5 sm:p-3 rounded-2xl border border-gray-100 shadow-sm flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Buscar por tipo, responsable, área o concepto..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-gray-50 border border-gray-200 outline-none focus:border-brand-primary focus:bg-white font-medium transition-all"
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setVerHistorial(!verHistorial)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 ${
-              verHistorial
-                ? 'bg-purple-50 text-purple-700 border-purple-200'
-                : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-            }`}
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {/* KPI principal: presupuesto que debe cuadrar vs. lo que cuadra realmente */}
+          <TarjetaKpi
+            titulo={FONDOS.BASE.titulo}
+            color="slate"
+            icono={Pencil}
+            tituloIcono="Cambiar presupuesto a cuadrar"
+            alClicIcono={() => setModal({ tipo: 'FONDO', datos: { tipo: FONDOS.BASE.id, montoActual: cuadre.base } })}
+            className="sm:col-span-2"
           >
-            <History size={13} />
-            <span>{verHistorial ? 'Viendo Historial Completo' : 'Ver Solo Semana Vigente'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Listado de Asignaciones */}
-      <div className="flex-1 overflow-y-auto min-h-0 bg-white rounded-2xl border border-gray-100 shadow-sm p-3">
-        {cargando ? (
-          <div className="flex flex-col items-center justify-center py-16 space-y-3">
-            <div className="w-8 h-8 border-4 border-brand-primary border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">
-              Cargando asignaciones...
-            </span>
-          </div>
-        ) : asignacionesFiltradas.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center space-y-2">
-            <Wallet size={36} className="text-gray-300" />
-            <h3 className="text-sm font-bold text-gray-700">No hay registros de presupuesto</h3>
-            <p className="text-xs text-gray-400 max-w-sm">
-              Presione "+ Nueva Asignación" para registrar efectivo en caja, fondos en cuenta, entrega a mandos o reposición de semanas anteriores.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {asignacionesFiltradas.map((asig) => {
-              const asignadoNum = parseFloat(asig.monto_asignado || asig.monto || 0);
-              const rendidoNum = parseFloat(asig.monto_rendido || 0);
-              const restanteNum = Math.max(0, asignadoNum - rendidoNum);
-              const porcentajeConsumido = asignadoNum > 0 ? Math.min(100, Math.round((rendidoNum / asignadoNum) * 100)) : 0;
-              const tipoUpper = obtenerCodigoTipo(asig.tipo_asignacion);
-              const etiqueta = obtenerEtiquetaTipo(asig.tipo_asignacion);
-
-              // Icono y badge según el tipo
-              let badgeColor = 'bg-brand-light text-brand-primary';
-              let badgeTexto = etiqueta;
-              let iconoTipo = <User size={18} />;
-
-              if (tipoUpper === 'EFECTIVO') {
-                badgeColor = 'bg-emerald-50 text-emerald-700 border border-emerald-200';
-                badgeTexto = etiqueta;
-                iconoTipo = <Banknote size={18} className="text-emerald-600" />;
-              } else if (tipoUpper === 'DIGITAL') {
-                badgeColor = 'bg-blue-50 text-blue-700 border border-blue-200';
-                badgeTexto = etiqueta;
-                iconoTipo = <Smartphone size={18} className="text-blue-600" />;
-              } else if (tipoUpper === 'REPOSICION') {
-                badgeColor = 'bg-purple-50 text-purple-700 border border-purple-200';
-                badgeTexto = etiqueta;
-                iconoTipo = <ArrowDownLeft size={18} className="text-purple-600" />;
-              }
-
-              return (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <span className="text-[10px] font-bold text-gray-400 uppercase block">Debe cuadrar</span>
+                <span className="text-lg sm:text-xl font-black text-brand-dark">{formatearSoles(cuadre.base)}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-400 uppercase block">Cuadra realmente</span>
+                <span className="text-lg sm:text-xl font-black text-brand-primary">{formatearSoles(cuadre.real)}</span>
+              </div>
+            </div>
+            <div className="flex w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+              {cuadre.componentes.map((c) => (
                 <div
-                  key={asig.id}
-                  className="p-3 sm:p-3.5 rounded-2xl border border-gray-100 hover:border-brand-primary/30 hover:bg-blue-50/15 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
-                >
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
-                    <div className="p-2.5 rounded-xl bg-gray-50 shrink-0 mt-0.5">
-                      {iconoTipo}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${badgeColor}`}>
-                          {badgeTexto}
-                        </span>
-                        {asig.responsable && (
-                          <span className="text-xs font-black text-brand-dark">
-                            {asig.responsable_nombre || asig.responsable?.full_name || asig.responsable?.username}
-                          </span>
-                        )}
-                        {asig.area_nombre && (
-                          <span className="text-[10px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
-                            {asig.area_nombre}
-                          </span>
-                        )}
-                        {asig.cerrado && (
-                          <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-purple-100 text-purple-800">
-                            Semana Cerrada
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-[11px] text-gray-600 mt-1 font-medium" title={asig.motivo}>
-                        {asig.motivo || 'Fondo para gastos operativos'}
-                      </p>
-
-                      <div className="flex items-center gap-3 text-[10px] text-gray-400 mt-1 flex-wrap">
-                        <span>Registrado: {formatearFechaHora(asig.fecha_asignacion || asig.created_at)}</span>
-                        <span>•</span>
-                        <span>Por: {asig.asignado_por_nombre || 'Gerente de Operaciones'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Lado Derecho: Desglose de Montos y Rendición */}
-                  <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-50 flex-wrap">
-                    <div className="text-right">
-                      <span className="text-[10px] text-gray-400 block font-bold uppercase">Total Registrado</span>
-                      <span className="text-xs sm:text-sm font-black text-brand-dark">
-                        {formatearSoles(asignadoNum)}
-                      </span>
-                      <div className="flex items-center gap-1.5 justify-end text-[9px] font-bold text-gray-400 mt-0.5">
-                        <span className="text-emerald-700 bg-emerald-50 px-1 rounded">Ef: {formatearSoles(asig.monto_efectivo || 0)}</span>
-                        <span className="text-blue-700 bg-blue-50 px-1 rounded">Dig: {formatearSoles(asig.monto_digital || 0)}</span>
-                      </div>
-                    </div>
-
-                    {tipoUpper === 'MANDOS' && (
-                      <>
-                        <div className="text-right">
-                          <span className="text-[10px] text-emerald-600 block font-bold uppercase">Rendido</span>
-                          <span className="text-xs sm:text-sm font-black text-emerald-700">
-                            {formatearSoles(rendidoNum)}
-                          </span>
-                        </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] text-amber-600 block font-bold uppercase">Por Rendir</span>
-                          <span className="text-xs sm:text-sm font-black text-amber-700">
-                            {formatearSoles(restanteNum)}
-                          </span>
-                        </div>
-
-                        <div className="w-16 hidden lg:block">
-                          <div className="flex items-center justify-between text-[9px] font-bold text-gray-400 mb-1">
-                            <span>Uso</span>
-                            <span>{porcentajeConsumido}%</span>
-                          </div>
-                          <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-brand-primary rounded-full transition-all duration-500"
-                              style={{ width: `${porcentajeConsumido}%` }}
-                            />
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Modal para Asignar Presupuesto / Fondo */}
-      {modalAbierto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-brand-dark/40 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-gray-100 overflow-hidden">
-            <div className="p-4 bg-brand-dark text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Wallet size={18} className="text-brand-accent" />
-                <h3 className="text-sm font-black tracking-tight">Gestión y Asignación de Presupuesto</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalAbierto(false)}
-                className="p-1 rounded-lg text-white/50 hover:text-white hover:bg-white/10"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={manejarGuardarAsignacion} className="p-4 space-y-3.5">
-              {/* Selector de Tipo de Asignación */}
-              <div>
-                <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1.5">
-                  Tipo de Registro de Presupuesto <span className="text-rose-500">*</span>
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {TIPOS_ASIGNACION.map((tipo) => {
-                    const esActivo = formData.tipo_asignacion === tipo.id;
-                    return (
-                      <button
-                        key={tipo.id}
-                        type="button"
-                        onClick={() => {
-                          setFormData({
-                            ...formData,
-                            tipo_asignacion: tipo.id,
-                            responsable_id: tipo.id === 'MANDOS' ? formData.responsable_id : '',
-                          });
-                        }}
-                        className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
-                          esActivo
-                            ? 'border-brand-primary bg-brand-light/60 text-brand-dark shadow-xs'
-                            : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-600'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className={`text-xs font-black ${esActivo ? 'text-brand-primary' : 'text-gray-700'}`}>
-                            {tipo.label}
-                          </span>
-                          {esActivo && <CheckCircle2 size={13} className="text-brand-primary shrink-0" />}
-                        </div>
-                        <span className="text-[10px] text-gray-400 mt-1 line-clamp-2">
-                          {tipo.descripcion}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Si es asignación a Mandos: Selector de Jefe / Coordinador */}
-              {formData.tipo_asignacion === 'MANDOS' && (
-                <div>
-                  <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
-                    Mando Responsable (Jefe / Coordinador / Supervisor) <span className="text-rose-500">*</span>
-                  </label>
-                  <Combobox
-                    options={opcionesMandos}
-                    value={formData.responsable_id}
-                    onChange={(val) => setFormData({ ...formData, responsable_id: val ? String(val) : '' })}
-                    placeholder="Buscar jefe o coordinador por nombre o área..."
-                    icon={<User size={14} className="text-brand-primary" />}
-                  />
-                  <span className="text-[10px] text-gray-400 font-medium block mt-1">
-                    Solo se muestran mandos de: Distribución, Atenciones, Facturación, Almacenes, Logística Inversa y Desarrollo de Software.
-                  </span>
-                </div>
-              )}
-
-              {/* Si es reposición de saldo semanal anterior: Selector de Saldo Semanal */}
-              {formData.tipo_asignacion === 'REPOSICION' && (
-                <div>
-                  <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
-                    Cierre Semanal Anterior a Reponer <span className="text-rose-500">*</span>
-                  </label>
-                  <Combobox
-                    options={opcionesSaldosAnteriores}
-                    value={formData.saldo_anterior_id}
-                    onChange={manejarSeleccionarSaldoAnterior}
-                    placeholder="Seleccione el cierre semanal anterior..."
-                    icon={<ArrowDownLeft size={14} className="text-purple-600" />}
-                  />
-                  <span className="text-[10px] text-purple-600 font-bold block mt-1">
-                    Se obtiene automáticamente el "Total Gasto" de la semana para cargarlo como reposición en efectivo.
-                  </span>
-                </div>
-              )}
-
-              {/* Desglose de Montos: Efectivo Físico y Efectivo Digital */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
-                    Efectivo Físico (S/)
-                  </label>
-                  <div className="relative">
-                    <Banknote size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-600" />
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="0.00"
-                      value={formData.monto_efectivo}
-                      onChange={(e) => setFormData({ ...formData, monto_efectivo: e.target.value })}
-                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 text-sm font-black text-brand-dark focus:border-brand-primary outline-none"
-                    />
-                  </div>
-                  <span className="text-[10px] text-gray-400 font-medium block mt-0.5">
-                    En caja / billetes físicos
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
-                    Efectivo Digital (S/)
-                  </label>
-                  <div className="relative">
-                    <Smartphone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-600" />
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="0.00"
-                      value={formData.monto_digital}
-                      onChange={(e) => setFormData({ ...formData, monto_digital: e.target.value })}
-                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 text-sm font-black text-brand-dark focus:border-brand-primary outline-none"
-                    />
-                  </div>
-                  <span className="text-[10px] text-gray-400 font-medium block mt-0.5">
-                    Yape / Plin / Transferencia
-                  </span>
-                </div>
-              </div>
-
-              {/* Total Calculado Automático */}
-              <div className="p-2.5 bg-brand-light/60 border border-brand-primary/20 rounded-xl flex items-center justify-between text-xs">
-                <span className="font-bold text-gray-600">Total Importe Registrado:</span>
-                <span className="font-black text-brand-dark text-sm">
-                  {formatearSoles((parseFloat(formData.monto_efectivo) || 0) + (parseFloat(formData.monto_digital) || 0))}
-                </span>
-              </div>
-
-              {/* Motivo o Justificación */}
-              <div>
-                <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
-                  Concepto / Justificación de Fondos
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Detalle o justificación de la asignación o reposición..."
-                  value={formData.motivo}
-                  onChange={(e) => setFormData({ ...formData, motivo: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-xl border border-gray-200 text-xs focus:border-brand-primary outline-none resize-none font-medium"
+                  key={c.id}
+                  title={`${c.etiqueta}: ${formatearSoles(c.monto)}`}
+                  className={`h-full transition-all duration-500 ${ESTILOS_COLOR[c.color].barra}`}
+                  style={{ width: `${(c.monto / escalaBarra) * 100}%` }}
                 />
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-x-2.5 gap-y-0.5 flex-wrap">
+                {cuadre.componentes.map((c) => (
+                  <span key={c.id} className="flex items-center gap-1 text-[9px] font-bold text-gray-500">
+                    <span className={`w-1.5 h-1.5 rounded-full ${ESTILOS_COLOR[c.color].barra}`} />
+                    {c.etiqueta}
+                  </span>
+                ))}
               </div>
+              <span className={`flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-md border ${estadoDiferencia.clase}`}>
+                <IconoDiferencia size={12} />
+                {estadoDiferencia.texto}
+              </span>
+            </div>
+          </TarjetaKpi>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setModalAbierto(false)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-700 hover:bg-gray-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardando}
-                  className="px-4 py-1.5 rounded-xl bg-brand-primary hover:bg-brand-secondary text-white text-xs font-bold shadow-md shadow-brand-primary/20 disabled:opacity-50"
-                >
-                  {guardando ? 'Guardando...' : 'Confirmar Registro'}
-                </button>
-              </div>
-            </form>
-          </div>
+          {/* Fondos vivos: Efectivo y Yape */}
+          {[FONDOS.EFECTIVO, FONDOS.DIGITAL].map((fondo) => {
+            const monto = fondo.id === FONDOS.EFECTIVO.id ? montosPorComponente.efectivo : montosPorComponente.digital;
+            const estilos = ESTILOS_COLOR[fondo.color];
+            return (
+              <TarjetaKpi
+                key={fondo.id}
+                titulo={fondo.titulo}
+                color={fondo.color}
+                icono={fondo.icono}
+                tituloIcono="Ingresar o corregir monto"
+                alClicIcono={() => setModal({ tipo: 'FONDO', datos: { tipo: fondo.id, montoActual: monto } })}
+              >
+                <span className={`text-lg sm:text-xl font-black ${estilos.texto}`}>{formatearSoles(monto)}</span>
+                <span className={`text-[10px] font-medium ${estilos.titulo}`}>Clic en el ícono para ingresar o corregir</span>
+              </TarjetaKpi>
+            );
+          })}
+
+          {/* Gastos liquidados que aún no entran a un cierre */}
+          <TarjetaKpi titulo="Gastos sin cierre" color="slate" icono={Clock}>
+            <span className="text-lg sm:text-xl font-black text-slate-600">{formatearSoles(montosPorComponente.sinCierre)}</span>
+            <span className="text-[10px] font-medium text-slate-500">Liquidados, pendientes de cierre de caja</span>
+          </TarjetaKpi>
+
+          {/* Cierres enviados que Tesorería aún no reembolsa */}
+          {cuadre.cierresPendientes.length > 0 && (
+            <TarjetaKpi
+              titulo="Montos no reembolsados"
+              color="rose"
+              icono={Eye}
+              tituloIcono="Ver cierres pendientes de reembolso"
+              alClicIcono={() => setModal({ tipo: 'REEMBOLSOS' })}
+            >
+              <span className="text-lg sm:text-xl font-black text-rose-600">{formatearSoles(montosPorComponente.noReembolsado)}</span>
+              <span className="text-[10px] font-medium text-rose-700 truncate">
+                {cuadre.cierresPendientes.map((c) => c.codigo_cierre || `#${c.id}`).join(', ')}
+              </span>
+            </TarjetaKpi>
+          )}
+
+          {/* Una tarjeta por cada usuario con adelanto activo */}
+          {cuadre.adelantos.map((adelanto) => {
+            const asignado = aNumero(adelanto.monto_asignado);
+            const rendido = aNumero(adelanto.monto_rendido);
+            const porcentaje = asignado > 0 ? Math.min(100, Math.round((rendido / asignado) * 100)) : 0;
+            return (
+              <TarjetaKpi
+                key={adelanto.id}
+                titulo={adelanto.responsable_nombre}
+                color="amber"
+                icono={HandCoins}
+                tituloIcono="Liberar adelanto"
+                alClicIcono={() => setModal({ tipo: 'LIBERAR', datos: adelanto })}
+              >
+                <div className="flex items-end justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold text-gray-400 uppercase block">Por rendir</span>
+                    <span className="text-lg sm:text-xl font-black text-amber-600">{formatearSoles(calcularPendienteAdelanto(adelanto))}</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-gray-400 text-right">
+                    de {formatearSoles(asignado)}
+                    <br />
+                    {formatearFecha(adelanto.fecha_asignacion)}
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden" title={`Rendido: ${formatearSoles(rendido)}`}>
+                  <div className="h-full bg-amber-500 rounded-full transition-all duration-500" style={{ width: `${porcentaje}%` }} />
+                </div>
+                <span className="text-[10px] font-medium text-amber-700 truncate" title={adelanto.motivo}>
+                  Rendido {formatearSoles(rendido)} ({porcentaje}%){adelanto.motivo ? ` • ${adelanto.motivo}` : ''}
+                </span>
+              </TarjetaKpi>
+            );
+          })}
+
+          {/* Acceso para entregar un nuevo adelanto */}
+          <button
+            type="button"
+            onClick={abrirModalAdelanto}
+            className="min-h-[104px] p-3.5 rounded-2xl border-2 border-dashed border-gray-200 hover:border-brand-primary text-gray-400 hover:text-brand-primary bg-white/60 transition-all flex flex-col items-center justify-center gap-1"
+          >
+            <Plus size={20} strokeWidth={3} />
+            <span className="text-xs font-black">Nuevo adelanto</span>
+            <span className="text-[10px] font-medium">Entregar dinero a un usuario</span>
+          </button>
         </div>
+      )}
+
+      {/* Modales */}
+      {modal?.tipo === 'FONDO' && (
+        <ModalFondo
+          tipo={modal.datos.tipo}
+          montoActual={modal.datos.montoActual}
+          guardando={guardando}
+          alCerrar={cerrarModal}
+          alConfirmar={guardarFondo}
+          notificarError={notificarError}
+        />
+      )}
+      {modal?.tipo === 'ADELANTO' && (
+        <ModalAdelanto
+          opcionesUsuarios={opcionesUsuarios}
+          cargandoUsuarios={cargandoUsuarios}
+          fondos={{ EFECTIVO: montosPorComponente.efectivo, DIGITAL: montosPorComponente.digital }}
+          guardando={guardando}
+          alCerrar={cerrarModal}
+          alConfirmar={crearAdelanto}
+          notificarError={notificarError}
+        />
+      )}
+      {modal?.tipo === 'LIBERAR' && (
+        <ModalLiberar
+          adelanto={modal.datos}
+          guardando={guardando}
+          alCerrar={cerrarModal}
+          alConfirmar={liberarAdelanto}
+          notificarError={notificarError}
+        />
+      )}
+      {modal?.tipo === 'REEMBOLSOS' && (
+        <ModalNoReembolsados
+          cierres={cuadre.cierresPendientes}
+          total={montosPorComponente.noReembolsado}
+          alCerrar={cerrarModal}
+          alIrABalance={() => navigate('/balance')}
+        />
       )}
     </div>
   );
