@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { fetchAuth, extraerMensajeError } from '../utils/fetchAuth';
 import { CLAVES_CATALOGO, leerDeCache, guardarEnCache } from '../utils/catalogoCache';
-import { obtenerAreaLimpia, obtenerPuestoLimpio } from '../utils/permisos';
+import { obtenerAreaLimpia, obtenerPuestoLimpio, esGerenteOperaciones } from '../utils/permisos';
 import Toast from '../components/Toast';
 import Combobox from '../components/Combobox';
 
@@ -83,8 +83,17 @@ const formatearFecha = (cadenaFecha) => {
 const obtenerNombreUsuario = (u) =>
   u?.full_name || `${u?.first_name || ''} ${u?.last_name || ''}`.trim() || u?.username || 'Usuario';
 
-const calcularPendienteAdelanto = (adelanto) =>
-  Math.max(0, aNumero(adelanto.monto_asignado) - aNumero(adelanto.monto_rendido));
+// Un adelanto negativo es un préstamo del Gerente de Operaciones a la caja
+const esPrestamo = (adelanto) => aNumero(adelanto.monto_asignado) < 0;
+
+const calcularPendienteAdelanto = (adelanto) => {
+  const asignado = aNumero(adelanto.monto_asignado);
+  if (asignado < 0) return asignado;
+  return Math.max(0, asignado - aNumero(adelanto.monto_rendido));
+};
+
+// Se evalúa sin el atajo de superusuario para que solo el Gerente de Operaciones pueda recibir montos negativos
+const puedeRecibirPrestamo = (usuario) => esGerenteOperaciones({ ...usuario, is_superuser: false });
 
 const describirDiferencia = (diferencia) => {
   if (Math.abs(diferencia) < TOLERANCIA_CUADRE) {
@@ -145,7 +154,7 @@ const VentanaModal = ({ titulo, icono: Icono, alCerrar, children }) => (
   </div>
 );
 
-const CampoMonto = ({ etiqueta, valor, alCambiar, icono = Wallet, ayuda, autoFocus = false }) => {
+const CampoMonto = ({ etiqueta, valor, alCambiar, icono = Wallet, ayuda, autoFocus = false, permitirNegativo = false }) => {
   const Icono = icono;
   return (
   <div>
@@ -155,7 +164,7 @@ const CampoMonto = ({ etiqueta, valor, alCambiar, icono = Wallet, ayuda, autoFoc
       <input
         type="number"
         step="0.01"
-        min="0"
+        min={permitirNegativo ? undefined : '0'}
         placeholder="0.00"
         autoFocus={autoFocus}
         value={valor}
@@ -247,24 +256,30 @@ const ModalFondo = ({ tipo, montoActual, guardando, alCerrar, alConfirmar, notif
   );
 };
 
-const ModalAdelanto = ({ opcionesUsuarios, cargandoUsuarios, fondos, guardando, alCerrar, alConfirmar, notificarError }) => {
+const ModalAdelanto = ({ opcionesUsuarios, idsConPrestamo, cargandoUsuarios, fondos, guardando, alCerrar, alConfirmar, notificarError }) => {
   const [responsableId, setResponsableId] = useState('');
   const [monto, setMonto] = useState('');
   const [origen, setOrigen] = useState(FONDOS.EFECTIVO.id);
   const [motivo, setMotivo] = useState('');
   const disponible = fondos[origen];
+  const permiteNegativo = idsConPrestamo.has(responsableId);
+  const montoNum = aNumero(monto);
+  const esMontoPrestamo = montoNum < 0;
 
   const confirmar = () => {
-    const montoNum = aNumero(monto);
     if (!responsableId) {
       notificarError('Seleccione el usuario al que se entrega el adelanto.');
       return;
     }
-    if (montoNum <= 0) {
-      notificarError('Ingrese un monto mayor a 0.');
+    if (montoNum === 0) {
+      notificarError('Ingrese un monto distinto de 0.');
       return;
     }
-    if (montoNum > disponible + TOLERANCIA_CUADRE) {
+    if (esMontoPrestamo && !permiteNegativo) {
+      notificarError('Solo el Gerente de Operaciones puede registrar montos negativos (préstamo a caja).');
+      return;
+    }
+    if (!esMontoPrestamo && montoNum > disponible + TOLERANCIA_CUADRE) {
       notificarError(`El monto supera lo disponible en ${FONDOS[origen].titulo} (${formatearSoles(disponible)}).`);
       return;
     }
@@ -288,11 +303,20 @@ const ModalAdelanto = ({ opcionesUsuarios, cargandoUsuarios, fondos, guardando, 
         />
       </div>
       <div>
-        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Sale de</label>
+        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
+          {esMontoPrestamo ? 'Ingresa a' : 'Sale de'}
+        </label>
         <SelectorSegmentado opciones={ORIGENES_ADELANTO} valor={origen} alCambiar={setOrigen} />
         <span className="text-[10px] text-gray-400 font-medium block mt-0.5">Disponible: {formatearSoles(disponible)}</span>
       </div>
-      <CampoMonto etiqueta="Monto entregado (S/)" valor={monto} alCambiar={setMonto} icono={HandCoins} />
+      <CampoMonto
+        etiqueta={esMontoPrestamo ? 'Monto prestado a caja (S/)' : 'Monto entregado (S/)'}
+        valor={monto}
+        alCambiar={setMonto}
+        icono={HandCoins}
+        permitirNegativo={permiteNegativo}
+        ayuda={permiteNegativo ? 'Si el gerente puso dinero de su cuenta en caja, ingréselo en negativo (préstamo).' : undefined}
+      />
       <div>
         <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Concepto</label>
         <textarea
@@ -303,13 +327,20 @@ const ModalAdelanto = ({ opcionesUsuarios, cargandoUsuarios, fondos, guardando, 
           className="w-full px-3 py-1.5 rounded-xl border border-gray-200 text-xs focus:border-brand-primary outline-none resize-none font-medium"
         />
       </div>
-      <PieModal alCerrar={alCerrar} alConfirmar={confirmar} guardando={guardando} textoConfirmar="Entregar adelanto" />
+      <PieModal
+        alCerrar={alCerrar}
+        alConfirmar={confirmar}
+        guardando={guardando}
+        textoConfirmar={esMontoPrestamo ? 'Registrar préstamo' : 'Entregar adelanto'}
+      />
     </VentanaModal>
   );
 };
 
 const ModalLiberar = ({ adelanto, guardando, alCerrar, alConfirmar, notificarError }) => {
-  const sugerido = calcularPendienteAdelanto(adelanto);
+  const prestamo = esPrestamo(adelanto);
+  // En un préstamo se trabaja con el valor absoluto: lo que la caja devuelve al gerente
+  const sugerido = Math.abs(calcularPendienteAdelanto(adelanto));
   const [devuelto, setDevuelto] = useState(sugerido.toFixed(2));
   const [destino, setDestino] = useState(adelanto.origen || FONDOS.EFECTIVO.id);
   const descuadre = redondear(sugerido - aNumero(devuelto));
@@ -319,31 +350,56 @@ const ModalLiberar = ({ adelanto, guardando, alCerrar, alConfirmar, notificarErr
       notificarError('Ingrese el monto devuelto (puede ser 0).');
       return;
     }
-    alConfirmar({ id: adelanto.id, montoDevuelto: aNumero(devuelto), destino });
+    const montoDevuelto = prestamo ? -aNumero(devuelto) : aNumero(devuelto);
+    alConfirmar({ id: adelanto.id, montoDevuelto, destino });
   };
 
   return (
-    <VentanaModal titulo={`Liberar adelanto de ${adelanto.responsable_nombre}`} icono={HandCoins} alCerrar={alCerrar}>
+    <VentanaModal
+      titulo={prestamo ? `Devolver préstamo a ${adelanto.responsable_nombre}` : `Liberar adelanto de ${adelanto.responsable_nombre}`}
+      icono={HandCoins}
+      alCerrar={alCerrar}
+    >
       <div className="p-2.5 bg-brand-light/60 border border-brand-primary/20 rounded-xl space-y-1">
-        <FilaResumen etiqueta="Asignado" valor={formatearSoles(adelanto.monto_asignado)} />
-        <FilaResumen etiqueta="Rendido (liquidado)" valor={formatearSoles(adelanto.monto_rendido)} />
-        <FilaResumen etiqueta="Debe devolver" valor={formatearSoles(sugerido)} destacado />
+        {prestamo ? (
+          <FilaResumen etiqueta="Prestado a caja" valor={formatearSoles(sugerido)} destacado />
+        ) : (
+          <>
+            <FilaResumen etiqueta="Asignado" valor={formatearSoles(adelanto.monto_asignado)} />
+            <FilaResumen etiqueta="Rendido (liquidado y revisado)" valor={formatearSoles(adelanto.monto_rendido)} />
+            <FilaResumen etiqueta="Debe devolver" valor={formatearSoles(sugerido)} destacado />
+          </>
+        )}
       </div>
-      <CampoMonto etiqueta="Monto devuelto (S/)" valor={devuelto} alCambiar={setDevuelto} icono={Banknote} autoFocus />
+      <CampoMonto
+        etiqueta={prestamo ? 'Monto devuelto al gerente (S/)' : 'Monto devuelto (S/)'}
+        valor={devuelto}
+        alCambiar={setDevuelto}
+        icono={Banknote}
+        autoFocus
+      />
       <div>
-        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Ingresa a</label>
+        <label className="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">
+          {prestamo ? 'Sale de' : 'Ingresa a'}
+        </label>
         <SelectorSegmentado opciones={ORIGENES_ADELANTO} valor={destino} alCambiar={setDestino} />
       </div>
       {Math.abs(descuadre) >= TOLERANCIA_CUADRE && (
         <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-700 flex gap-2">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
           <span>
-            {descuadre > 0 ? `Faltan ${formatearSoles(descuadre)}` : `Sobran ${formatearSoles(-descuadre)}`} respecto a lo rendido.
+            {descuadre > 0 ? `Faltan ${formatearSoles(descuadre)}` : `Sobran ${formatearSoles(-descuadre)}`}{' '}
+            {prestamo ? 'respecto a lo prestado.' : 'respecto a lo rendido.'}
             La caja quedará descuadrada por esa diferencia.
           </span>
         </div>
       )}
-      <PieModal alCerrar={alCerrar} alConfirmar={confirmar} guardando={guardando} textoConfirmar="Liberar adelanto" />
+      <PieModal
+        alCerrar={alCerrar}
+        alConfirmar={confirmar}
+        guardando={guardando}
+        textoConfirmar={prestamo ? 'Devolver préstamo' : 'Liberar adelanto'}
+      />
     </VentanaModal>
   );
 };
@@ -495,6 +551,11 @@ const AsignacionPresupuesto = () => {
       });
   }, [usuarios, cuadre.adelantos]);
 
+  const idsConPrestamo = useMemo(
+    () => new Set(usuarios.filter(puedeRecibirPrestamo).map((u) => String(u.id))),
+    [usuarios]
+  );
+
   // ============================================================================
   // ACCIONES CONTRA EL SERVIDOR
   // ============================================================================
@@ -624,7 +685,7 @@ const AsignacionPresupuesto = () => {
                   key={c.id}
                   title={`${c.etiqueta}: ${formatearSoles(c.monto)}`}
                   className={`h-full transition-all duration-500 ${ESTILOS_COLOR[c.color].barra}`}
-                  style={{ width: `${(c.monto / escalaBarra) * 100}%` }}
+                  style={{ width: `${(Math.max(0, c.monto) / escalaBarra) * 100}%` }}
                 />
               ))}
             </div>
@@ -666,7 +727,7 @@ const AsignacionPresupuesto = () => {
           {/* Gastos liquidados que aún no entran a un cierre */}
           <TarjetaKpi titulo="Gastos sin cierre" color="slate" icono={Clock}>
             <span className="text-lg sm:text-xl font-black text-slate-600">{formatearSoles(montosPorComponente.sinCierre)}</span>
-            <span className="text-[10px] font-medium text-slate-500">Liquidados, pendientes de cierre de caja</span>
+            <span className="text-[10px] font-medium text-slate-500">Liquidados y revisados, pendientes de cierre</span>
           </TarjetaKpi>
 
           {/* Cierres enviados que Tesorería aún no reembolsa */}
@@ -688,6 +749,29 @@ const AsignacionPresupuesto = () => {
           {/* Una tarjeta por cada usuario con adelanto activo */}
           {cuadre.adelantos.map((adelanto) => {
             const asignado = aNumero(adelanto.monto_asignado);
+            if (asignado < 0) {
+              return (
+                <TarjetaKpi
+                  key={adelanto.id}
+                  titulo={adelanto.responsable_nombre}
+                  color="rose"
+                  icono={HandCoins}
+                  tituloIcono="Devolver préstamo"
+                  alClicIcono={() => setModal({ tipo: 'LIBERAR', datos: adelanto })}
+                >
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase block">Préstamo a caja</span>
+                      <span className="text-lg sm:text-xl font-black text-rose-600">{formatearSoles(asignado)}</span>
+                    </div>
+                    <span className="text-[10px] font-bold text-gray-400 text-right">{formatearFecha(adelanto.fecha_asignacion)}</span>
+                  </div>
+                  <span className="text-[10px] font-medium text-rose-700 truncate" title={adelanto.motivo}>
+                    Pendiente de devolver al gerente{adelanto.motivo ? ` • ${adelanto.motivo}` : ''}
+                  </span>
+                </TarjetaKpi>
+              );
+            }
             const rendido = aNumero(adelanto.monto_rendido);
             const porcentaje = asignado > 0 ? Math.min(100, Math.round((rendido / asignado) * 100)) : 0;
             return (
@@ -747,6 +831,7 @@ const AsignacionPresupuesto = () => {
       {modal?.tipo === 'ADELANTO' && (
         <ModalAdelanto
           opcionesUsuarios={opcionesUsuarios}
+          idsConPrestamo={idsConPrestamo}
           cargandoUsuarios={cargandoUsuarios}
           fondos={{ EFECTIVO: montosPorComponente.efectivo, DIGITAL: montosPorComponente.digital }}
           guardando={guardando}

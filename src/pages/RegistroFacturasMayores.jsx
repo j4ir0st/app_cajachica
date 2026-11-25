@@ -1554,19 +1554,21 @@ const RegistroFacturasMayores = () => {
             <option value="CREDITO">Crédito</option>
           </select>
 
-          <button
-            type="button"
-            onClick={seleccionarTodosVisibles}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-xs font-bold text-gray-700"
-            title="Seleccionar o deseleccionar todas las facturas visibles"
-          >
-            {seleccionados.size === registrosFiltrados.length && registrosFiltrados.length > 0 ? (
-              <CheckSquare size={14} className="text-brand-primary" />
-            ) : (
-              <Square size={14} className="text-gray-400" />
-            )}
-            <span className="hidden sm:inline">Todos ({seleccionados.size})</span>
-          </button>
+          {!esSoloRegistro && (
+            <button
+              type="button"
+              onClick={seleccionarTodosVisibles}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-xs font-bold text-gray-700"
+              title="Seleccionar o deseleccionar todas las facturas visibles"
+            >
+              {seleccionados.size === registrosFiltrados.length && registrosFiltrados.length > 0 ? (
+                <CheckSquare size={14} className="text-brand-primary" />
+              ) : (
+                <Square size={14} className="text-gray-400" />
+              )}
+              <span className="hidden sm:inline">Todos ({seleccionados.size})</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1623,17 +1625,19 @@ const RegistroFacturasMayores = () => {
                 >
                   {/* Info principal: Checkbox, Ícono, N° Factura, Proveedor y Área */}
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => alternarSeleccion(g.id)}
-                      className="mt-1 text-gray-400 hover:text-brand-primary"
-                    >
-                      {estaSeleccionado ? (
-                        <CheckSquare size={16} className="text-brand-primary" />
-                      ) : (
-                        <Square size={16} />
-                      )}
-                    </button>
+                    {!esSoloRegistro && (
+                      <button
+                        type="button"
+                        onClick={() => alternarSeleccion(g.id)}
+                        className="mt-1 text-gray-400 hover:text-brand-primary"
+                      >
+                        {estaSeleccionado ? (
+                          <CheckSquare size={16} className="text-brand-primary" />
+                        ) : (
+                          <Square size={16} />
+                        )}
+                      </button>
+                    )}
 
                     <div className="w-9 h-9 rounded-xl bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0 mt-0.5">
                       <Receipt size={18} />
