@@ -257,6 +257,7 @@ const Aprobaciones = () => {
       const parametros = new URLSearchParams({
         format: 'json',
         estado_requerimiento: 'LQ',
+        puesto_excluir__in: 'Motorizado,Motorizados',
         top: '100',
       });
 

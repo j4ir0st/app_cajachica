@@ -10,6 +10,7 @@ import BalanceSemanal from './pages/BalanceSemanal';
 import RegistroFacturasMayores from './pages/RegistroFacturasMayores';
 import RegistroCombustibles from './pages/RegistroCombustibles';
 import AsignacionPresupuesto from './pages/AsignacionPresupuesto';
+import GastosMotorizados from './pages/GastosMotorizados';
 import { useUserStore } from './store/userStore';
 import {
   puedeAccederAprobaciones,
@@ -17,7 +18,8 @@ import {
   puedeAccederBalanceSemanal,
   puedeAccederRegistroFacturasMayor,
   puedeAccederRegistroCombustibles,
-  puedeAccederAsignacionPresupuesto
+  puedeAccederAsignacionPresupuesto,
+  puedeAccederGastosMotorizados
 } from './utils/permisos';
 
 /**
@@ -63,6 +65,14 @@ function App() {
             element={
               <ProtectedRoute permiso={puedeAccederAprobaciones}>
                 <Aprobaciones />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="gastos-motorizados"
+            element={
+              <ProtectedRoute permiso={puedeAccederGastosMotorizados}>
+                <GastosMotorizados />
               </ProtectedRoute>
             }
           />

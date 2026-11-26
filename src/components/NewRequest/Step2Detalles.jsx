@@ -1344,7 +1344,7 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
                     {det._preview || det.adj_cajachica ? (
                       <button
                         type="button"
-                        onClick={() => setArchivoVisor(det._preview || det.adj_cajachica)}
+                        onClick={() => setArchivoVisor(det.adj_cajachica || det._preview)}
                         className="group/thumb relative w-14 h-14 rounded-xl overflow-hidden border border-gray-200 shrink-0 hover:opacity-90 transition-opacity bg-white"
                         title="Ver comprobante completo"
                       >
@@ -1666,11 +1666,10 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
                                 key={destino.clave}
                                 type="button"
                                 onClick={() => seleccionarDestinoComun(destino.clave)}
-                                className={`py-2.5 px-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all border-2 flex items-center justify-between gap-1.5 cursor-pointer active:scale-95 ${
-                                  seleccionado
+                                className={`py-2.5 px-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all border-2 flex items-center justify-between gap-1.5 cursor-pointer active:scale-95 ${seleccionado
                                     ? 'bg-brand-primary text-white border-brand-primary shadow-md shadow-brand-primary/20 ring-2 ring-brand-primary/20'
                                     : 'bg-white border-gray-100 text-brand-dark hover:border-brand-primary/40 hover:bg-brand-light/40'
-                                }`}
+                                  }`}
                               >
                                 <span className="truncate">{destino.nombre}</span>
                                 {seleccionado ? (
@@ -1797,11 +1796,10 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
                   {!subgastoActivo?.requiere_comprobante && (
                     <div className="bg-gray-50/90 p-3.5 rounded-2xl border border-gray-200/80 flex items-center justify-between gap-3 transition-all">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className={`p-2 rounded-xl transition-colors ${
-                          formulario.incluir_comprobante
+                        <div className={`p-2 rounded-xl transition-colors ${formulario.incluir_comprobante
                             ? 'bg-brand-primary text-white'
                             : 'bg-gray-200 text-gray-500'
-                        }`}>
+                          }`}>
                           <Receipt size={16} />
                         </div>
                         <div className="min-w-0">
@@ -1957,11 +1955,10 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
                                         });
                                       }
                                     }}
-                                    className={`px-2 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-tight transition-all border text-center truncate ${
-                                      estaSeleccionado
+                                    className={`px-2 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-tight transition-all border text-center truncate ${estaSeleccionado
                                         ? 'bg-brand-primary text-white border-brand-primary shadow-xs ring-2 ring-brand-primary/20'
                                         : 'bg-white text-gray-700 border-gray-200 hover:border-brand-primary hover:bg-brand-light/40'
-                                    }`}
+                                      }`}
                                     title={`${item.nombre} ${item.nro_ruc ? `(${item.nro_ruc})` : ''}`}
                                   >
                                     {item.nombre}
@@ -2027,13 +2024,12 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
                             {/* Aviso de validación RUC / SUNAT */}
                             {avisoRucProveedor && (
                               <div
-                                className={`p-2 rounded-lg border text-[11px] font-semibold leading-relaxed animate-fade-in flex items-start gap-1.5 ${
-                                  avisoRucProveedor.tipo === 'error'
+                                className={`p-2 rounded-lg border text-[11px] font-semibold leading-relaxed animate-fade-in flex items-start gap-1.5 ${avisoRucProveedor.tipo === 'error'
                                     ? 'bg-red-50 text-red-700 border-red-200'
                                     : avisoRucProveedor.tipo === 'advertencia'
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                }`}
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  }`}
                               >
                                 <AlertCircle size={13} className="shrink-0 mt-0.5" />
                                 <span>{avisoRucProveedor.texto}</span>
@@ -2282,7 +2278,7 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setArchivoVisor(formulario._preview || formulario.adj_cajachica)}
+                              onClick={() => setArchivoVisor(formulario.adj_cajachica || formulario._preview)}
                               className="text-[11px] text-emerald-600 font-bold hover:underline flex items-center gap-1"
                             >
                               <Eye size={12} /> Ver documento
