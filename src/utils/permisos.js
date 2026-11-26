@@ -284,28 +284,45 @@ export const esMandoArea = (user) => {
 // Usuarios sin cargo de mando con acceso especial a Facturas Mayores (solo registro)
 const USUARIOS_ACCESO_ESPECIAL_FACTURAS = ['nmalasquez', 'ralvarez'];
 
+// Usuarios delegados con control total / rol gerencial exclusivamente en Facturas Mayores (revisar, editar, exportar)
+const USUARIOS_GERENCIA_FACTURAS_MAYORES = ['ldaga'];
+
 /**
  * Valida el acceso a Registro de Facturas S/. + (`/facturas-mayores`).
- * Permitido para: Gerente de Operaciones, Superusuario (`is_superuser`), mandos de área
- * (Jefes, Coordinadores y Supervisores) y usuarios con acceso especial.
+ * Permitido para: Gerente de Operaciones, Superusuario (`is_superuser`), usuario delegado (ldaga),
+ * mandos de área (Jefes, Coordinadores y Supervisores) y usuarios con acceso especial.
  */
 export const puedeAccederRegistroFacturasMayor = (user) => {
   if (!user) return false;
   if (esSuperusuario(user)) return true;
   if (esGerenteOperaciones(user)) return true;
-  if (esMandoArea(user)) return true;
 
   const username = normalizarTexto(user.username || '');
+  if (USUARIOS_GERENCIA_FACTURAS_MAYORES.includes(username)) return true;
+  if (esMandoArea(user)) return true;
+
   return USUARIOS_ACCESO_ESPECIAL_FACTURAS.includes(username);
 };
 
 /**
+ * Determina si el usuario tiene rol administrativo / gerencial completo en Facturas Mayores
+ * (Gerente de Operaciones, Superusuario o delegado especial como ldaga).
+ */
+export const tieneControlTotalFacturasMayor = (user) => {
+  if (!user) return false;
+  if (esSuperusuario(user) || esGerenteOperaciones(user)) return true;
+
+  const username = normalizarTexto(user.username || '');
+  return USUARIOS_GERENCIA_FACTURAS_MAYORES.includes(username);
+};
+
+/**
  * Determina si el usuario solo puede ver y registrar nuevas facturas (no editar, eliminar, revisar, seleccionar ni exportar).
- * Aplica a todos los que acceden a la vista, excepto Gerente de Operaciones y Superusuario.
+ * Aplica a los jefes, coordinadores, supervisores y usuarios de apoyo, excluyendo a Gerencia/Superusuario y al delegado ldaga.
  */
 export const esSoloRegistradorFacturas = (user) => {
   if (!user) return false;
-  if (esSuperusuario(user) || esGerenteOperaciones(user)) return false;
+  if (tieneControlTotalFacturasMayor(user)) return false;
   return puedeAccederRegistroFacturasMayor(user);
 };
 
