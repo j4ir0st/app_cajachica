@@ -76,7 +76,7 @@ export default function GastosMotorizados() {
 
   // Filtros
   const [busqueda, setBusqueda] = useState('');
-  const [filtroEstado, setFiltroEstado] = useState('TODOS'); // 'TODOS' | 'PENDIENTES' | 'REVISADOS'
+  const [filtroEstado, setFiltroEstado] = useState('PENDIENTES'); // 'PENDIENTES' | 'REVISADOS'
 
   // Estados de acciones
   const [procesandoRevisionId, setProcesandoRevisionId] = useState(null);
@@ -507,11 +507,11 @@ export default function GastosMotorizados() {
     try {
       const urlsCandidatas = [];
       if (balance.url) {
-        urlsCandidatas.push(`${balance.url.replace(/\/$/, '')}/exportar_excel/`);
+        urlsCandidatas.push(`${balance.url.replace(/\/$/, '')}/exportar_excel_motorizado/`);
       }
       if (balance.id) {
-        urlsCandidatas.push(`${API_URL}/api/cajachica/RC_SaldoSemanal/${balance.id}/exportar_excel/`);
-        urlsCandidatas.push(`${API_URL}/RC_SaldoSemanal/${balance.id}/exportar_excel/`);
+        urlsCandidatas.push(`${API_URL}/RC_SaldoSemanal/${balance.id}/exportar_excel_motorizado/`);
+        urlsCandidatas.push(`${API_URL}/api/cajachica/RC_SaldoSemanal/${balance.id}/exportar_excel_motorizado/`);
       }
 
       let respuesta = null;
@@ -609,21 +609,26 @@ export default function GastosMotorizados() {
             <span>{procesandoMasivo ? 'Procesando...' : `Revisar Todos (${solicitudesPendientes.length})`}</span>
           </button>
 
-          {ultimoBalanceGenerado && (
-            <button
-              type="button"
-              onClick={() => manejarDescargarExcelBalance(ultimoBalanceGenerado)}
-              disabled={descargandoExcel}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md shadow-emerald-600/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
-            >
-              <FileSpreadsheet size={15} className={descargandoExcel ? 'animate-spin' : ''} />
-              <span>
-                {descargandoExcel
-                  ? 'Descargando...'
-                  : `Excel (${ultimoBalanceGenerado.codigo_cierre || `#${ultimoBalanceGenerado.id}`})`}
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => manejarDescargarExcelBalance(ultimoBalanceGenerado)}
+            disabled={!ultimoBalanceGenerado || descargandoExcel}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md shadow-emerald-600/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              ultimoBalanceGenerado
+                ? `Descargar Excel del balance ${ultimoBalanceGenerado.codigo_cierre || `#${ultimoBalanceGenerado.id}`}`
+                : 'Cierre los gastos revisados para habilitar la descarga en Excel'
+            }
+          >
+            <FileSpreadsheet size={15} className={descargandoExcel ? 'animate-spin' : ''} />
+            <span>
+              {descargandoExcel
+                ? 'Descargando...'
+                : ultimoBalanceGenerado
+                  ? `Excel (${ultimoBalanceGenerado.codigo_cierre || `#${ultimoBalanceGenerado.id}`})`
+                  : 'Descargar Excel'}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -673,15 +678,6 @@ export default function GastosMotorizados() {
       {/* KPIs y Filtros */}
       <div className="bg-white p-3 rounded-2xl border border-gray-100 shadow-sm shrink-0 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center bg-gray-100/80 p-0.5 rounded-xl text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setFiltroEstado('TODOS')}
-            className={`px-3 py-1.5 rounded-lg transition-all ${
-              filtroEstado === 'TODOS' ? 'bg-white text-brand-dark shadow-xs' : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Todos ({solicitudes.length})
-          </button>
           <button
             type="button"
             onClick={() => setFiltroEstado('PENDIENTES')}
