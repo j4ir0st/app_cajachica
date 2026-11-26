@@ -14,7 +14,8 @@ import {
   CreditCard,
   Receipt,
   Fuel,
-  Wallet
+  Wallet,
+  Bike
 } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
 import { puedeAccederRuta } from '../utils/permisos';
@@ -46,6 +47,11 @@ const Sidebar = () => {
       title: 'Aprobaciones',
       icon: FileCheck,
       path: '/aprobaciones',
+    },
+    {
+      title: 'Gastos Motorizados',
+      icon: Bike,
+      path: '/gastos-motorizados',
     },
     {
       title: 'Cierre de Caja',

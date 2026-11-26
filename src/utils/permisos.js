@@ -394,6 +394,16 @@ export const puedeAccederBalanceSemanal = (user) => {
 };
 
 /**
+ * Valida el acceso a Gastos Motorizados (`/gastos-motorizados`).
+ * Solo permitido para Gerente de Operaciones y Superusuario.
+ */
+export const puedeAccederGastosMotorizados = (user) => {
+  if (!user) return false;
+  if (esSuperusuario(user)) return true;
+  return esGerenteOperaciones(user);
+};
+
+/**
  * Valida el acceso a Aprobaciones (`/aprobaciones`).
  * Permitido para Gerentes, Jefaturas y Coordinadores (y Superusuario).
  */
@@ -430,6 +440,9 @@ export const puedeAccederRuta = (ruta, user) => {
 
     case 'cierre-caja':
       return puedeAccederCierreCaja(user);
+
+    case 'gastos-motorizados':
+      return puedeAccederGastosMotorizados(user);
 
     case 'balance':
     case 'balance-semanal':
