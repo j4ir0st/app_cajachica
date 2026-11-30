@@ -1568,9 +1568,14 @@ const RegistroCombustibles = () => {
                     {/* Información principal */}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs font-black text-brand-dark tracking-tight">
-                          {item.nro_factura || `ID #${item.id}`}
+                        <span className="text-[10px] font-black text-brand-dark bg-gray-100 border border-gray-200 px-1.5 py-0.5 rounded-md shrink-0">
+                          #{item.id}
                         </span>
+                        {item.nro_factura && (
+                          <span className="font-mono text-xs font-black text-brand-dark tracking-tight">
+                            {item.nro_factura}
+                          </span>
+                        )}
 
                         {/* Badge Tipo Combustible */}
                         <span
