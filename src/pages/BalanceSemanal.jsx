@@ -152,6 +152,7 @@ const BalanceSemanal = () => {
   const [mesFiltro, setMesFiltro] = useState('TODOS');
   const [filtroReembolso, setFiltroReembolso] = useState('PENDIENTES'); // 'PENDIENTES' | 'REEMBOLSADOS' | 'TODOS'
   const [buscandoRemoto, setBuscandoRemoto] = useState(false);
+  const [categoriaFiltro, setCategoriaFiltro] = useState(null);
 
   // Modales y Auditoría de Comprobantes
   const [solicitudDetalle, setSolicitudDetalle] = useState(null);
@@ -295,6 +296,7 @@ const BalanceSemanal = () => {
   // Cargar requerimientos de la semana cuando cambia la semana seleccionada
   useEffect(() => {
     if (!semanaSeleccionada) return;
+    setCategoriaFiltro(null);
 
     const cargarRequerimientosDeSemana = async () => {
       setCargandoRequerimientos(true);
@@ -310,7 +312,7 @@ const BalanceSemanal = () => {
         }
 
         const res = await fetchAuth(
-          `${API_URL}/Requerimiento_CajaChica/?format=json&${paramQuery}`
+          `${API_URL}/Requerimiento_CajaChica/?format=json&top=1000&${paramQuery}`
         );
         if (res.ok) {
           const data = await res.json();
@@ -321,7 +323,7 @@ const BalanceSemanal = () => {
         } else {
           // Reintento con filtro directo alternativo
           const resAlt = await fetchAuth(
-            `${API_URL}/Requerimiento_CajaChica/?format=json&saldo_semanal_id=${semanaSeleccionada.id}`
+            `${API_URL}/Requerimiento_CajaChica/?format=json&top=1000&saldo_semanal_id=${semanaSeleccionada.id}`
           );
           if (resAlt.ok) {
             const dataAlt = await resAlt.json();
@@ -671,6 +673,22 @@ const BalanceSemanal = () => {
 
     return () => clearTimeout(temporizador);
   }, [busqueda, saldosSemanales.length, semanasFiltradas.length]);
+
+  const requerimientosFiltradosPorCategoria = useMemo(() => {
+    if (!categoriaFiltro) return requerimientosSemana;
+    return requerimientosSemana.filter((req) => {
+      const listaDet = req.detalle || req.detalles || [];
+      return listaDet.some((det) => {
+        const costo = parseFloat(det.costo || 0);
+        if (isNaN(costo) || costo <= 0) return false;
+        const nombreCat =
+          det.subgasto_id?.tipogasto_id?.nombre ||
+          det.subgasto_id?.nombre ||
+          (typeof det.subgasto_id === 'string' ? det.subgasto_id : 'Otros Gastos');
+        return nombreCat === categoriaFiltro;
+      });
+    });
+  }, [requerimientosSemana, categoriaFiltro]);
 
   // Desglose por categorías de gasto de la semana activa
   const desgloseCategoriasSemana = useMemo(() => {
@@ -1623,16 +1641,26 @@ const BalanceSemanal = () => {
                       Distribución por Categorías:
                     </span>
                     <div className="flex flex-wrap gap-2">
-                      {desgloseCategoriasSemana.map((cat, idx) => (
-                        <div
-                          key={idx}
-                          className="bg-gray-50 border border-gray-100 px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-[10px]"
-                        >
-                          <span className="font-bold text-brand-dark">{cat.nombre}:</span>
-                          <span className="font-black text-brand-primary">S/ {cat.monto.toFixed(2)}</span>
-                          <span className="text-gray-400 font-semibold">({cat.porcentaje.toFixed(0)}%)</span>
-                        </div>
-                      ))}
+                      {desgloseCategoriasSemana.map((cat, idx) => {
+                        const activa = categoriaFiltro === cat.nombre;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setCategoriaFiltro((prev) => (prev === cat.nombre ? null : cat.nombre))}
+                            className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-[10px] border transition-all cursor-pointer ${
+                              activa
+                                ? 'bg-brand-primary text-white border-brand-primary shadow-xs'
+                                : 'bg-gray-50 hover:bg-brand-light border-gray-100 hover:border-brand-primary/30'
+                            }`}
+                            title={activa ? 'Clic para quitar filtro de categoría' : `Filtrar requerimientos de ${cat.nombre}`}
+                          >
+                            <span className={`font-bold ${activa ? 'text-white' : 'text-brand-dark'}`}>{cat.nombre}:</span>
+                            <span className={`font-black ${activa ? 'text-white' : 'text-brand-primary'}`}>S/ {cat.monto.toFixed(2)}</span>
+                            <span className={`font-semibold ${activa ? 'text-white/80' : 'text-gray-400'}`}>({cat.porcentaje.toFixed(0)}%)</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1653,9 +1681,22 @@ const BalanceSemanal = () => {
               {/* Lista Scrollable de Requerimientos de la Semana (Oculta en celular, visible en escritorio) */}
               <div className="hidden lg:flex bg-white rounded-2xl border border-gray-100 shadow-sm p-3 flex-col flex-1 min-h-0 overflow-hidden">
                 <div className="flex items-center justify-between mb-2 shrink-0">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-brand-primary">
-                    Requerimientos Cerrados ({requerimientosSemana.length})
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-brand-primary">
+                      Requerimientos Cerrados ({requerimientosFiltradosPorCategoria.length}
+                      {categoriaFiltro ? ` de ${requerimientosSemana.length}` : ''})
+                    </span>
+                    {categoriaFiltro && (
+                      <button
+                        type="button"
+                        onClick={() => setCategoriaFiltro(null)}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-brand-light text-brand-primary hover:bg-brand-primary hover:text-white transition-colors flex items-center gap-1"
+                      >
+                        <span>{categoriaFiltro}</span>
+                        <X size={10} />
+                      </button>
+                    )}
+                  </div>
                   <span className="text-[11px] text-gray-400 font-medium">
                     Total: S/ {totalGastoVal.toFixed(2)}
                   </span>
@@ -1666,8 +1707,8 @@ const BalanceSemanal = () => {
                     <div className="flex items-center justify-center py-8">
                       <div className="w-6 h-6 border-2 border-brand-primary border-t-transparent rounded-full animate-spin" />
                     </div>
-                  ) : requerimientosSemana.length > 0 ? (
-                    requerimientosSemana.map((req) => {
+                  ) : requerimientosFiltradosPorCategoria.length > 0 ? (
+                    requerimientosFiltradosPorCategoria.map((req) => {
                       const totalGast = parseFloat(req.total_gastado || req.monto_solicitado || 0);
                       const nombreSolicitante = obtenerNombreSolicitante(req.usuario_id);
                       const listaDet = req.detalle || req.detalles || [];

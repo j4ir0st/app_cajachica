@@ -123,7 +123,7 @@ const Sidebar = () => {
             key={item.path}
             to={item.path}
             onClick={() => {
-              // En celular, si no está colapsado y hace clic, se puede cerrar o mantener
+              setMobileOpen(false);
             }}
             className={({ isActive }) => `
               flex items-center ${collapsed ? 'justify-center px-0' : 'gap-4 px-4'} py-3.5 rounded-2xl transition-premium group relative
@@ -150,6 +150,7 @@ const Sidebar = () => {
         <div className={`mt-auto ${collapsed ? 'px-2' : 'px-4'} pt-2 pb-1 border-t border-white/5`}>
           <NavLink
             to={itemFacturasMayores.path}
+            onClick={() => setMobileOpen(false)}
             className={({ isActive }) => `
               flex items-center ${collapsed ? 'justify-center px-0' : 'gap-4 px-4'} py-3 rounded-2xl transition-premium group relative
               ${isActive
@@ -181,10 +182,10 @@ const Sidebar = () => {
 
   return (
     <>
-      {/* Botón Flotante Móvil */}
+      {/* Botón Flotante Móvil (Centrado para no interferir con botones del footer) */}
       <button
         onClick={() => setMobileOpen(!mobileOpen)}
-        className="fixed bottom-6 right-6 z-50 p-4 bg-brand-primary text-white rounded-2xl shadow-2xl md:hidden transition-premium active:scale-90"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 p-3.5 bg-brand-primary text-white rounded-2xl shadow-2xl md:hidden transition-premium active:scale-90"
       >
         {mobileOpen ? <X size={24} /> : <Menu size={24} />}
       </button>

@@ -1238,8 +1238,9 @@ const RegistroCombustibles = () => {
       </div>
 
       {/* ==================================================================== */}
-      {/* KPIS DINÁMICOS Y ACCIONES MASIVAS (SIMILAR A BANDEJA DE APROBACIONES) */}
+      {/* KPIS DINÁMICOS Y ACCIONES MASIVAS (EXCLUSIVO GERENTE Y SUPERUSUARIO) */}
       {/* ==================================================================== */}
+      {puedeRevisarYExportar && (
       <div className="bg-white rounded-2xl p-3 sm:p-4 border border-gray-100 shadow-sm shrink-0 space-y-2.5">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
           {/* KPI 1: Falta Revisar (Pendientes) - Estado por defecto */}
@@ -1348,6 +1349,7 @@ const RegistroCombustibles = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* ==================================================================== */}
       {/* BARRA DE FILTRO POR MES (FECHA DE EMISIÓN DE FACTURA) */}
