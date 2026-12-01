@@ -233,9 +233,6 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
   const [editandoIdx, setEditandoIdx] = useState(null);
   const [errorLocal, setErrorLocal] = useState('');
   const [archivoVisor, setArchivoVisor] = useState(null);
-  const [consultandoRuc, setConsultandoRuc] = useState(false);
-  const [mensajeRuc, setMensajeRuc] = useState(null);
-  const [mostrarCampoManualRazonSocial, setMostrarCampoManualRazonSocial] = useState(false);
 
   // Estados para nuevo proveedor rápido
   const [modoCrearProveedor, setModoCrearProveedor] = useState(false);
@@ -518,7 +515,7 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
       busquedaExtra: `${p.placa || ''} ${p.chofer || ''}`,
       raw: p,
     }));
-  }, [placas, placaDelUsuario, formulario.placa_id]);
+  }, [placas, placaDelUsuario, formulario.placa_id, user]);
 
   // Opciones para el Combobox de Proveedores
   const opcionesProveedores = useMemo(() => {
@@ -675,91 +672,6 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
     }));
   };
 
-  // Consulta automática de RUC en openruc.com (solo soporta RUC 20)
-  const consultarRucOpenRuc = async (ruc) => {
-    const rucLimpio = String(ruc || '').trim();
-    if (rucLimpio.length !== 11) return;
-
-    // Validación de empresas propias: Surgicorp y RR Medical
-    if (RUCS_EMPRESAS_PROPIAS[rucLimpio]) {
-      const nombreEmpresa = RUCS_EMPRESAS_PROPIAS[rucLimpio];
-      setFormulario((prev) => ({
-        ...prev,
-        razon_social: '',
-      }));
-      setMensajeRuc({
-        tipo: 'error',
-        texto: `Está ingresando el RUC de ${nombreEmpresa}. Recuerde que en el campo anterior ("Factura a Nombre De") se selecciona a nombre de quién se emite la factura, pero en este campo debe ingresar el RUC de la factura del negocio del cual se hizo la compra.`,
-      });
-      setErrorLocal(`El RUC ${rucLimpio} pertenece a ${nombreEmpresa}. Ingrese el RUC del negocio proveedor donde realizó la compra.`);
-      setMostrarCampoManualRazonSocial(false);
-      return;
-    }
-
-    // RUC 10: Persona Natural (OpenRUC responde 404 out_of_scope)
-    if (rucLimpio.startsWith('10')) {
-      setMensajeRuc({
-        tipo: 'advertencia',
-        texto: 'OpenRUC solo consulta RUC 20 (Personas Jurídicas). Por favor, ingrese la razón social o nombre manualmente.',
-      });
-      setMostrarCampoManualRazonSocial(true);
-      return;
-    }
-
-    // RUC 20: Persona Jurídica
-    if (rucLimpio.startsWith('20')) {
-      setConsultandoRuc(true);
-      setMensajeRuc(null);
-      try {
-        const respuesta = await fetch(`https://openruc.com/api/ruc/${rucLimpio}`);
-        if (respuesta.ok) {
-          const datos = await respuesta.json();
-          if (datos && datos.razon_social) {
-            const rz = String(datos.razon_social).trim();
-            setFormulario((prev) => ({
-              ...prev,
-              razon_social: rz,
-            }));
-            setMensajeRuc({
-              tipo: 'exito',
-              texto: rz,
-            });
-            setMostrarCampoManualRazonSocial(false);
-          } else {
-            setMensajeRuc({
-              tipo: 'error',
-              texto: 'No se obtuvo razón social de SUNAT. Ingrésela manualmente.',
-            });
-            setMostrarCampoManualRazonSocial(true);
-          }
-        } else {
-          setMensajeRuc({
-            tipo: 'error',
-            texto: 'No se encontró información para este RUC en OpenRUC. Ingrese la razón social manualmente.',
-          });
-          setMostrarCampoManualRazonSocial(true);
-        }
-      } catch (err) {
-        console.warn('[OpenRUC] Error en consulta:', err);
-        setMensajeRuc({
-          tipo: 'error',
-          texto: 'Error al consultar OpenRUC. Ingrese la razón social manualmente.',
-        });
-        setMostrarCampoManualRazonSocial(true);
-      } finally {
-        setConsultandoRuc(false);
-      }
-      return;
-    }
-
-    // Prefijos distintos de 10 o 20
-    setMensajeRuc({
-      tipo: 'advertencia',
-      texto: 'RUC no estándar para consulta automática. Ingrese la razón social manualmente.',
-    });
-    setMostrarCampoManualRazonSocial(true);
-  };
-
   // Manejador para seleccionar proveedor desde Combobox o botones directos
   const seleccionarProveedor = (provId, opt = null) => {
     setErrorLocal('');
@@ -833,7 +745,7 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
             texto: 'No se encontró información en SUNAT. Ingrese la razón social manualmente.',
           });
         }
-      } catch (err) {
+      } catch {
         setAvisoRucProveedor({
           tipo: 'error',
           texto: 'Error al consultar SUNAT. Ingrese la razón social manualmente.',
@@ -967,7 +879,6 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
           return false;
         }
         if (!formulario.razon_social || formulario.razon_social.trim() === '') {
-          setMostrarCampoManualRazonSocial(true);
           setErrorLocal('Debe ingresar la razón social o nombre de la empresa emisora.');
           return false;
         }
@@ -1053,12 +964,9 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
     setEditandoIdx(null);
     setPasoWizard(1);
     setErrorLocal('');
-    setConsultandoRuc(false);
-    setMensajeRuc(null);
     setModoCrearProveedor(false);
     setNuevoProveedor({ nro_ruc: '', razon_social: '', nombre_comercial: '' });
     setAvisoRucProveedor(null);
-    setMostrarCampoManualRazonSocial(false);
     setModalAbierto(true);
   };
 
@@ -1161,12 +1069,9 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
     setEditandoIdx(idx);
     setPasoWizard(1);
     setErrorLocal('');
-    setConsultandoRuc(false);
-    setMensajeRuc(null);
     setModoCrearProveedor(false);
     setNuevoProveedor({ nro_ruc: '', razon_social: '', nombre_comercial: '' });
     setAvisoRucProveedor(null);
-    setMostrarCampoManualRazonSocial(!item.razon_social && !!item.nro_ruc);
     setModalAbierto(true);
   };
 
@@ -1181,12 +1086,9 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
     setFormulario(obtenerDetalleVacio());
     setEditandoIdx(null);
     setErrorLocal('');
-    setConsultandoRuc(false);
-    setMensajeRuc(null);
     setModoCrearProveedor(false);
     setNuevoProveedor({ nro_ruc: '', razon_social: '', nombre_comercial: '' });
     setAvisoRucProveedor(null);
-    setMostrarCampoManualRazonSocial(false);
   };
 
   const guardarLineaGasto = () => {

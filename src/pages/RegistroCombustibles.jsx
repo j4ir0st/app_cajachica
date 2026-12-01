@@ -40,7 +40,6 @@ import { useUserStore } from '../store/userStore';
 import {
   esGerenteOperaciones,
   esSuperusuario,
-  esMandoArea,
   puedeCambiarResponsableCombustible,
   obtenerAreaLimpia,
   obtenerPuestoLimpio
@@ -154,12 +153,23 @@ const extraerId = (item) => {
 // COMPONENTE PRINCIPAL: GASTOS EDENRED
 // ==============================================================================
 
+// Valores iniciales del formulario de creación / edición (la fecha se calcula al abrirlo)
+const crearEstadoInicialForm = () => ({
+  nro_factura: '',
+  fecha_emision: new Date().toISOString().split('T')[0],
+  proveedor_id: '',
+  placa_id: '',
+  responsable_id: '',
+  tipo_combustible: 'GAS', // 'GAS': Gasolina, 'GLP': GLP
+  total: '',
+  adj_gasto: null,
+});
+
 const RegistroCombustibles = () => {
   // Usuario autenticado y control de permisos
   const { user } = useUserStore();
   const esGerente = esGerenteOperaciones(user);
   const esSuper = esSuperusuario(user);
-  const esMando = esMandoArea(user);
   const puestoUser = obtenerPuestoLimpio(user);
   const areaUser = obtenerAreaLimpia(user);
   const esChofer = (areaUser.includes('distribucion') || areaUser.includes('distribución')) && (puestoUser.includes('chofer') || puestoUser.includes('conductor'));
@@ -186,7 +196,6 @@ const RegistroCombustibles = () => {
   const [proveedores, setProveedores] = useState([]);
   const [placas, setPlacas] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
-  const [cargandoCatalogos, setCargandoCatalogos] = useState(false);
 
   // Filtros reactivos consultados en el servidor
   const [busqueda, setBusqueda] = useState('');
@@ -226,19 +235,9 @@ const RegistroCombustibles = () => {
     });
   }, []);
 
-  // Formulario de creación / edición
-  const estadoInicialForm = {
-    nro_factura: '',
-    fecha_emision: new Date().toISOString().split('T')[0],
-    proveedor_id: '',
-    placa_id: '',
-    responsable_id: '',
-    tipo_combustible: 'GAS', // 'GAS': Gasolina, 'GLP': GLP
-    total: '',
-    adj_gasto: null,
-  };
 
-  const [formData, setFormData] = useState(estadoInicialForm);
+
+  const [formData, setFormData] = useState(crearEstadoInicialForm);
   const [guardando, setGuardando] = useState(false);
 
   // Estados para creación rápida de Proveedor dentro del modal
@@ -253,7 +252,6 @@ const RegistroCombustibles = () => {
   // ============================================================================
 
   const cargarCatalogos = useCallback(async () => {
-    setCargandoCatalogos(true);
     try {
       const [resProv, resPlacas] = await Promise.all([
         fetchAuth(`${API_URL}/RC_Proveedor/?top=1000&format=json`),
@@ -285,8 +283,6 @@ const RegistroCombustibles = () => {
       }
     } catch (error) {
       console.error('[RegistroCombustibles] Error al cargar catálogos:', error);
-    } finally {
-      setCargandoCatalogos(false);
     }
   }, []);
 
@@ -421,16 +417,6 @@ const RegistroCombustibles = () => {
     cargarCombustibles(1);
   }, [cargarCombustibles]);
 
-  // Escuchar evento global desde el Header para abrir el modal
-  useEffect(() => {
-    const manejarAbrirNuevo = () => {
-      abrirModalCrear();
-    };
-    window.addEventListener('abrir-modal-nuevo-combustible', manejarAbrirNuevo);
-    return () => {
-      window.removeEventListener('abrir-modal-nuevo-combustible', manejarAbrirNuevo);
-    };
-  }, []);
 
   // Opciones formateadas para el Combobox de Proveedores (búsqueda por nombre comercial, razón social o RUC)
   const opcionesProveedores = useMemo(() => {
@@ -866,10 +852,10 @@ const RegistroCombustibles = () => {
   // ACCIONES DEL FORMULARIO (MODAL POR PASOS)
   // ============================================================================
 
-  const abrirModalCrear = () => {
+  const abrirModalCrear = useCallback(() => {
     setGastoSeleccionado(null);
     setFormData({
-      ...estadoInicialForm,
+      ...crearEstadoInicialForm(),
       responsable_id: user?.id ? String(user.id) : '',
     });
     setPasoFormulario(1);
@@ -877,7 +863,18 @@ const RegistroCombustibles = () => {
     setNuevoProveedor({ nro_ruc: '', razon_social: '', nombre_comercial: '' });
     setAvisoRucProveedor(null);
     setModalFormularioAbierto(true);
-  };
+  }, [user?.id]);
+
+  // Escuchar evento global desde el Header para abrir el modal
+  useEffect(() => {
+    const manejarAbrirNuevo = () => {
+      abrirModalCrear();
+    };
+    window.addEventListener('abrir-modal-nuevo-combustible', manejarAbrirNuevo);
+    return () => {
+      window.removeEventListener('abrir-modal-nuevo-combustible', manejarAbrirNuevo);
+    };
+  }, [abrirModalCrear]);
 
   const abrirModalEditar = (item) => {
     if (item.enviado) {
@@ -938,7 +935,7 @@ const RegistroCombustibles = () => {
   const confirmarDescarteYCerrar = () => {
     setModalConfirmarCerrar(false);
     setModalFormularioAbierto(false);
-    setFormData(estadoInicialForm);
+    setFormData(crearEstadoInicialForm());
     setModoCrearProveedor(false);
     setNuevoProveedor({ nro_ruc: '', razon_social: '', nombre_comercial: '' });
   };

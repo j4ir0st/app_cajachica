@@ -1,10 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { DollarSign, FileText, Info, ChevronDown, Users, Building } from 'lucide-react';
 import { useUserStore } from '../../store/userStore';
-import { useCatalogoStore } from '../../store/catalogoStore';
 import { fetchAuth } from '../../utils/fetchAuth';
 import { CLAVES_CATALOGO, guardarEnCache, leerDeCache } from '../../utils/catalogoCache';
-import { obtenerTipoCaja, LISTA_EMPRESAS } from '../../utils/tipoCaja';
 import {
   tieneRangoGerencial,
   obtenerPuestoLimpio,
@@ -20,7 +18,7 @@ const API_URL = import.meta.env.DEV ? '' : import.meta.env.VITE_API_URL;
  * - Para tabla users (serializer): siempre es u.puesto_id.nombre y u.area_id.nombre.
  * - Para respuesta de login (usuario logueado): viene personalizado como string en user.puesto y user.area_id.
  */
-export const extraerPuesto = (u) => {
+const extraerPuesto = (u) => {
   if (!u) return '';
   if (u.puesto_id && typeof u.puesto_id === 'object' && u.puesto_id.nombre) {
     return String(u.puesto_id.nombre).trim();
@@ -33,7 +31,7 @@ export const extraerPuesto = (u) => {
  * - Si area_id es un objeto, se elige area_id.nombre (ej: { id: 6, nombre: "Logística Inversa" })
  * - Solo en caso de que area_id = null o falsy, se usa area (string, ej: "ALMACÉN INSTRUMENTALES")
  */
-export const extraerArea = (u) => {
+const extraerArea = (u) => {
   if (!u) return '';
   // 1. Si area_id viene como objeto con nombre, se elige area_id.nombre
   if (u.area_id && typeof u.area_id === 'object' && u.area_id.nombre) {
@@ -55,7 +53,7 @@ export const extraerArea = (u) => {
   return u.area_nombre || '';
 };
 
-export const resolverAreaId = (u) => {
+const resolverAreaId = (u) => {
   if (!u) return null;
   if (u.area_id && typeof u.area_id === 'object') {
     return u.area_id.id || null;
@@ -69,7 +67,7 @@ export const resolverAreaId = (u) => {
   return null;
 };
 
-export const resolverAreaUrl = (u) => {
+const resolverAreaUrl = (u) => {
   if (!u) return null;
   if (u.area_id && typeof u.area_id === 'object' && u.area_id.url) {
     return u.area_id.url;
@@ -94,13 +92,11 @@ export const resolverAreaUrl = (u) => {
  * - Usuarios operativos solo pueden solicitar para sí mismos.
  * - La consulta se realiza con top=1000 e is_active=true (omite inactivos).
  * - La fecha toma la hora actual y permite modificarla.
- * - Permite elegir la empresa de SI_Empresas para definir el Tipo de Caja (A, B, C, D, E).
  * @param {Object} datos - Estado actual del formulario maestro.
  * @param {Function} onChange - Callback para actualizar el estado maestro.
  */
 const Step1Cabecera = ({ datos, onChange }) => {
   const { user, updateUser } = useUserStore();
-  const { empresas } = useCatalogoStore();
 
   // Roles según el campo puesto del usuario logueado con normalización robusta
   const puestoLimpio = obtenerPuestoLimpio(user);
@@ -124,21 +120,6 @@ const Step1Cabecera = ({ datos, onChange }) => {
   // Mandos con varias áreas asignadas ven el subtítulo de área para distinguir a su personal
   const supervisaVariasAreas = esMandoArea && obtenerAreasSupervisadas(user).length > 1;
   const mostrarSubtituloArea = esGerenteOSuperuser || supervisaVariasAreas;
-
-  const listaEmpresasDisponibles = useMemo(() => {
-    if (Array.isArray(empresas) && empresas.length > 0) {
-      return empresas.map((emp) => {
-        const idNum = emp.id;
-        const info = obtenerTipoCaja(idNum);
-        return {
-          id: idNum,
-          nombre: emp.nombre || emp.razon_social || `Empresa #${idNum}`,
-          tipo: info.tipo,
-        };
-      });
-    }
-    return LISTA_EMPRESAS;
-  }, [empresas]);
 
   // Fecha-hora actual en formato datetime-local (YYYY-MM-DDTHH:mm)
   const [ahora] = useState(() => {
@@ -189,6 +170,8 @@ const Step1Cabecera = ({ datos, onChange }) => {
     };
 
     inicializarConUrl();
+    // Solo al montar: incluir `user` re-ejecutaría la carga tras `updateUser` y `onChange` cambia en cada render del padre.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Cargar usuarios activos con top=1000 e is_active=true (con soporte de caché y paginación)

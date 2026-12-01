@@ -270,6 +270,9 @@ const CierreCaja = () => {
     }, 400);
 
     return () => clearTimeout(temporizador);
+    // Se vigila solicitudesLiquidadas.length (no la lista completa) para no reprogramar la búsqueda remota
+    // cada vez que cambia un registro ya cargado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busqueda, solicitudesLiquidadas.length, solicitudesFiltradas.length]);
 
   // ============================================================================

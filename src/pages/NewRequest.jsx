@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Send, Save, X, AlertCircle } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
@@ -456,14 +456,6 @@ const NewRequest = () => {
       : []
   );
   const [enviando, setEnviando] = useState(false);
-
-  // Registro de detalles originales y eliminados para sincronización
-  const detallesOriginalesRef = useRef(
-    esModoEdicion
-      ? mapearDetallesExistentes(requerimientoAEditar?.detalle || requerimientoAEditar?.detalles)
-      : []
-  );
-  const [idsEliminados, setIdsEliminados] = useState([]);
 
   // Notificación flotante Toast
   const [notificacion, setNotificacion] = useState(null);

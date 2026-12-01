@@ -92,7 +92,7 @@ export const useCatalogoStore = create((set, get) => ({
             let proximaUrl = json.next;
             // En desarrollo local convertir URL absoluta en relativa para el proxy de Vite
             if (import.meta.env.DEV) {
-              proximaUrl = proximaUrl.replace(/^https?:\/\/[^\/]+/, '');
+              proximaUrl = proximaUrl.replace(/^https?:\/\/[^/]+/, '');
             }
             urlActual = proximaUrl;
             pagina++;
