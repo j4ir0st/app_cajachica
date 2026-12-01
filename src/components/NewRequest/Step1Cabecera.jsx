@@ -5,7 +5,12 @@ import { useCatalogoStore } from '../../store/catalogoStore';
 import { fetchAuth } from '../../utils/fetchAuth';
 import { CLAVES_CATALOGO, guardarEnCache, leerDeCache } from '../../utils/catalogoCache';
 import { obtenerTipoCaja, LISTA_EMPRESAS } from '../../utils/tipoCaja';
-import { tieneRangoGerencial, obtenerPuestoLimpio } from '../../utils/permisos';
+import {
+  tieneRangoGerencial,
+  obtenerPuestoLimpio,
+  obtenerAreasSupervisadas,
+  perteneceAAreasSupervisadas,
+} from '../../utils/permisos';
 import Combobox from '../Combobox';
 
 const API_URL = import.meta.env.DEV ? '' : import.meta.env.VITE_API_URL;
@@ -115,6 +120,10 @@ const Step1Cabecera = ({ datos, onChange }) => {
 
   // Puede elegir solicitante si tiene cualquiera de estos roles
   const puedeElegirSolicitante = esGerenteOSuperuser || esMandoArea;
+
+  // Mandos con varias áreas asignadas ven el subtítulo de área para distinguir a su personal
+  const supervisaVariasAreas = esMandoArea && obtenerAreasSupervisadas(user).length > 1;
+  const mostrarSubtituloArea = esGerenteOSuperuser || supervisaVariasAreas;
 
   const listaEmpresasDisponibles = useMemo(() => {
     if (Array.isArray(empresas) && empresas.length > 0) {
@@ -235,11 +244,17 @@ const Step1Cabecera = ({ datos, onChange }) => {
 
     if (esMandoArea) {
       const miAreaNombre = extraerArea(user).toLowerCase().trim();
+      // Mandos con más de un área asignada (ej. supervisor de Distribución y Atenciones)
+      const areasSupervisadas = obtenerAreasSupervisadas(user);
 
       return todosUsuarios.filter((u) => {
         const uAreaNombre = extraerArea(u).toLowerCase().trim();
 
         if (miAreaNombre && uAreaNombre && miAreaNombre === uAreaNombre) {
+          return true;
+        }
+
+        if (supervisaVariasAreas && perteneceAAreasSupervisadas(uAreaNombre, areasSupervisadas)) {
           return true;
         }
 
@@ -250,7 +265,7 @@ const Step1Cabecera = ({ datos, onChange }) => {
     }
 
     return [];
-  }, [todosUsuarios, esGerenteOSuperuser, esMandoArea, user]);
+  }, [todosUsuarios, esGerenteOSuperuser, esMandoArea, supervisaVariasAreas, user]);
 
   // Opciones para el Combobox:
   // Subtítulo con "Área - Puesto" visible ÚNICAMENTE si el usuario logueado es Gerente o Superusuario
@@ -272,7 +287,7 @@ const Step1Cabecera = ({ datos, onChange }) => {
           value: u.id,
           label: nombreCompleto,
           // Indicador de área y puesto como subtítulo solo visible para Gerente o Superusuario
-          sublabel: esGerenteOSuperuser ? (subtituloAreaPuesto || null) : null,
+          sublabel: mostrarSubtituloArea ? (subtituloAreaPuesto || null) : null,
           busquedaExtra: subtituloAreaPuesto,
           url: u.url || `${API_URL}/users/${u.id}/`,
           area_id: resolverAreaId(u),
@@ -282,7 +297,7 @@ const Step1Cabecera = ({ datos, onChange }) => {
         };
       })
       .sort((a, b) => a.label.localeCompare(b.label, 'es', { sensitivity: 'base' }));
-  }, [usuariosDisponibles, esGerenteOSuperuser]);
+  }, [usuariosDisponibles, mostrarSubtituloArea]);
 
   const manejarCambio = (campo, valor) => onChange({ [campo]: valor });
 
