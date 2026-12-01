@@ -38,8 +38,7 @@ import { obtenerTipoCaja, extraerIdEmpresa, clasificarTipoCajaAprobacion } from 
 import { CLAVES_CATALOGO, leerDeCache, guardarEnCache } from '../utils/catalogoCache';
 import { esArchivoPdf, resolverUrlAdjunto } from '../utils/archivoUtil';
 import { resolverRutaOEntidad } from '../utils/entidades';
-import { esGerenteOperaciones, esSuperusuario, puedeAccederCierreCaja, esMandoArea, obtenerAreaLimpia } from '../utils/permisos';
-import { normalizarTexto } from '../utils/reglasAccesos';
+import { esGerenteOperaciones, esSuperusuario, puedeAccederCierreCaja, esMandoArea, obtenerAreasSupervisadas, perteneceAAreasSupervisadas } from '../utils/permisos';
 import ModalVisorComprobante from '../components/ModalVisorComprobante';
 import Toast from '../components/Toast';
 
@@ -210,7 +209,7 @@ const Aprobaciones = () => {
   const esGerente = useMemo(() => esGerenteOperaciones(user), [user]);
   const esSuper = useMemo(() => esSuperusuario(user), [user]);
   const esMando = useMemo(() => esMandoArea(user), [user]);
-  const areaUsuarioLimpia = useMemo(() => obtenerAreaLimpia(user), [user]);
+  const areasSupervisadas = useMemo(() => obtenerAreasSupervisadas(user), [user]);
 
   const puedeEditarRequerimientos = useMemo(() => {
     return esGerenteOperaciones(user) || esSuperusuario(user);
@@ -581,14 +580,13 @@ const Aprobaciones = () => {
 
     // 1. Filtrar por área si el usuario es Coordinador, Jefe o Supervisor (y no es Gerente ni Superusuario)
     if (!esGerente && !esSuper && esMando) {
-      if (areaUsuarioLimpia) {
+      if (areasSupervisadas.length > 0) {
         base = base.filter((req) => {
-          const areaReq = normalizarTexto(
+          const areaReq =
             typeof req.area_id === 'object'
               ? (req.area_id?.nombre || req.area_id?.area_nombre || '')
-              : String(req.area_id || req.area || '')
-          );
-          return areaReq.includes(areaUsuarioLimpia) || areaUsuarioLimpia.includes(areaReq);
+              : String(req.area_id || req.area || '');
+          return perteneceAAreasSupervisadas(areaReq, areasSupervisadas);
         });
       }
 
@@ -644,7 +642,7 @@ const Aprobaciones = () => {
     }
 
     return base;
-  }, [solicitudes, busqueda, esGerente, esSuper, esMando, areaUsuarioLimpia, filtroRevision, filtroTipoCaja, usuarios]);
+  }, [solicitudes, busqueda, esGerente, esSuper, esMando, areasSupervisadas, filtroRevision, filtroTipoCaja, usuarios]);
 
   // Conteo reactivo por tipo de caja (SURGICORP: A, RRMEDICAL: B, SIN FACTURA SGC: C_SGC, SIN FACTURA RRM: C_RRM)
   const conteoTiposCaja = useMemo(() => {
@@ -818,14 +816,13 @@ const Aprobaciones = () => {
   // Métricas reactivas de pre-aprobación para Jefes, Coordinadores y Supervisores de área
   const metricasAprobacionArea = useMemo(() => {
     let base = solicitudes;
-    if (!esGerente && !esSuper && esMando && areaUsuarioLimpia) {
+    if (!esGerente && !esSuper && esMando && areasSupervisadas.length > 0) {
       base = base.filter((req) => {
-        const areaReq = normalizarTexto(
+        const areaReq =
           typeof req.area_id === 'object'
             ? (req.area_id?.nombre || req.area_id?.area_nombre || '')
-            : String(req.area_id || req.area || '')
-        );
-        return areaReq.includes(areaUsuarioLimpia) || areaUsuarioLimpia.includes(areaReq);
+            : String(req.area_id || req.area || '');
+        return perteneceAAreasSupervisadas(areaReq, areasSupervisadas);
       });
     }
 
@@ -862,7 +859,7 @@ const Aprobaciones = () => {
       faltantesMonto,
       porcentajeAprobado,
     };
-  }, [solicitudes, filtroTipoCaja, usuarios, esGerente, esSuper, esMando, areaUsuarioLimpia]);
+  }, [solicitudes, filtroTipoCaja, usuarios, esGerente, esSuper, esMando, areasSupervisadas]);
 
   const totalMontoAuditoria = useMemo(() => {
     const base = filtroTipoCaja

@@ -118,6 +118,32 @@ export const obtenerAreaLimpia = (user) => {
   return normalizarTexto(fallback);
 };
 
+// Mandos que supervisan más de un área: además de la suya, ven las áreas listadas aquí
+// (Aprobaciones y selección de solicitante en Nueva Solicitud). Nombres sin tildes y en minúsculas.
+const AREAS_ADICIONALES_POR_USUARIO = {
+  frodriguez: ['distribucion', 'atenciones'],
+};
+
+/**
+ * Devuelve las áreas (normalizadas) que el usuario supervisa: la suya más las adicionales asignadas.
+ */
+export const obtenerAreasSupervisadas = (user) => {
+  if (!user) return [];
+  const username = normalizarTexto(user.username || '');
+  const areas = [obtenerAreaLimpia(user), ...(AREAS_ADICIONALES_POR_USUARIO[username] || [])];
+  return [...new Set(areas.filter(Boolean))];
+};
+
+/**
+ * Indica si un nombre de área (de un usuario o requerimiento) pertenece a alguna de las áreas supervisadas.
+ * Coincidencia flexible por inclusión, porque el nombre puede venir con variantes (ej. "Distribución Lima").
+ */
+export const perteneceAAreasSupervisadas = (nombreArea, areasSupervisadas) => {
+  const area = normalizarTexto(nombreArea || '');
+  if (!area) return false;
+  return areasSupervisadas.some((a) => area.includes(a) || a.includes(area));
+};
+
 /**
  * Determina si el usuario tiene rango o jerarquía gerencial (por puesto, cargo o grupos).
  */
