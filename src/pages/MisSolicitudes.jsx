@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -242,7 +242,7 @@ const MisSolicitudes = () => {
   // CARGA DE DATOS DE LA API
   // ============================================================================
 
-  const cargarSolicitudes = async () => {
+  const cargarSolicitudes = useCallback(async () => {
     setCargando(true);
     try {
       const parametros = new URLSearchParams({
@@ -280,11 +280,11 @@ const MisSolicitudes = () => {
     } finally {
       setCargando(false);
     }
-  };
+  }, [user?.id]);
 
   useEffect(() => {
     cargarSolicitudes();
-  }, [user?.id]);
+  }, [cargarSolicitudes]);
 
   useEffect(() => {
     const manejarRecargaGlobal = () => {
@@ -292,7 +292,7 @@ const MisSolicitudes = () => {
     };
     window.addEventListener('app:recargar-datos', manejarRecargaGlobal);
     return () => window.removeEventListener('app:recargar-datos', manejarRecargaGlobal);
-  }, []);
+  }, [cargarSolicitudes]);
 
   // ============================================================================
   // FILTRADO REACTIVO EN MEMORIA
@@ -397,7 +397,10 @@ const MisSolicitudes = () => {
     }, 400);
 
     return () => clearTimeout(temporizador);
-  }, [busqueda, solicitudes.length, solicitudesFiltradas.length, user?.id]);
+    // Se vigila solicitudes.length (no la lista completa) para no reprogramar la búsqueda remota
+    // cada vez que cambia un registro ya cargado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busqueda, solicitudes.length, solicitudesFiltradas.length, user?.id, user?.is_staff, user?.is_superuser]);
 
   // ============================================================================
   // ACCIÓN DE LIQUIDAR REQUERIMIENTO PENDIENTE

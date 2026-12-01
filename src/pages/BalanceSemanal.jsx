@@ -460,7 +460,7 @@ const BalanceSemanal = () => {
     const semanaAActualizar = semTarget || semanaSeleccionada;
     if (!semanaAActualizar || actualizandoReembolso) return;
 
-    const nuevoEstado = !Boolean(semanaAActualizar.reembolsado);
+    const nuevoEstado = !semanaAActualizar.reembolsado;
     setActualizandoReembolso(true);
 
     try {
@@ -569,7 +569,7 @@ const BalanceSemanal = () => {
     return saldosSemanales.filter((sem) => {
       // Filtro local de respaldo por reembolso
       if (filtroReembolso === 'PENDIENTES' && Boolean(sem.reembolsado)) return false;
-      if (filtroReembolso === 'REEMBOLSADOS' && !Boolean(sem.reembolsado)) return false;
+      if (filtroReembolso === 'REEMBOLSADOS' && !sem.reembolsado) return false;
 
       // Filtro local de respaldo por mes
       if (mesFiltro !== 'TODOS') {
@@ -672,6 +672,9 @@ const BalanceSemanal = () => {
     }, 400);
 
     return () => clearTimeout(temporizador);
+    // Se vigila saldosSemanales.length (no la lista completa) para no reprogramar la búsqueda remota
+    // cada vez que cambia un registro ya cargado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busqueda, saldosSemanales.length, semanasFiltradas.length]);
 
   const requerimientosFiltradosPorCategoria = useMemo(() => {
@@ -1191,7 +1194,6 @@ const BalanceSemanal = () => {
   const totalGastoVal = parseFloat(semanaSeleccionada?.total_gasto || 0);
   const saldoFinalVal = parseFloat(semanaSeleccionada?.saldo_final || (saldoInicialVal - totalGastoVal));
   const nuevoIngresoVal = parseFloat(semanaSeleccionada?.nuevo_ingreso || totalGastoVal);
-  const porcentajeConsumo = saldoInicialVal > 0 ? (totalGastoVal / saldoInicialVal) * 100 : 0;
 
   return (
     <div className="h-[calc(100vh-5.5rem)] md:h-[calc(100vh-6rem)] flex flex-col pt-3 pb-3 px-4 md:px-8 space-y-2.5 animate-fade-in font-outfit w-full overflow-hidden relative">

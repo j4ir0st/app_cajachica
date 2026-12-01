@@ -24,7 +24,7 @@ import {
   PieChart
 } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
-import { fetchAuth, extraerMensajeError } from '../utils/fetchAuth';
+import { fetchAuth } from '../utils/fetchAuth';
 import { obtenerTipoCaja } from '../utils/tipoCaja';
 import {
   puedeAccederAprobaciones,
@@ -73,20 +73,6 @@ const ESTADOS_MAPA = {
 // ============================================================================
 // FUNCIONES AUXILIARES DE FORMATEO Y ROLES
 // ============================================================================
-
-/**
- * Determina si el usuario tiene rol de Gestión / Supervisión.
- * Se delega a las funciones de permisos oficiales.
- */
-const esRolGestion = (usuario) => {
-  if (!usuario) return false;
-  if (usuario.is_superuser) return true;
-  return (
-    puedeAccederAprobaciones(usuario) ||
-    puedeAccederCierreCaja(usuario) ||
-    puedeAccederBalanceSemanal(usuario)
-  );
-};
 
 /**
  * Obtiene la clave corta del estado ('PD', 'LQ', 'CD', 'RC').

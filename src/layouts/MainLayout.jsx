@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 import Header from '../components/Header';
 import Sidebar from '../components/Sidebar';
 import { useUserStore } from '../store/userStore';
@@ -13,7 +13,6 @@ const MainLayout = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const { user } = useUserStore();
   const { cargarCatalogos } = useCatalogoStore();
-  const navigate = useNavigate();
 
   // Carga de catálogos al inicio de la aplicación
   useEffect(() => {

@@ -20,6 +20,52 @@ import {
 import { useUserStore } from '../store/userStore';
 import { puedeAccederRuta } from '../utils/permisos';
 
+// Opciones del menú (fijas); cada una se muestra según los permisos del usuario
+const menuItems = [
+  {
+    title: 'Cuadre de Caja',
+    icon: Wallet,
+    path: '/asignacion-presupuesto',
+  },
+  {
+    title: 'Mis Solicitudes',
+    icon: FileText,
+    path: '/mis-solicitudes',
+  },
+  {
+    title: 'Aprobaciones',
+    icon: FileCheck,
+    path: '/aprobaciones',
+  },
+  {
+    title: 'Gastos Motorizados',
+    icon: Bike,
+    path: '/gastos-motorizados',
+  },
+  {
+    title: 'Cierre de Caja',
+    icon: History,
+    path: '/cierre-caja',
+  },
+  {
+    title: 'Balance Semanal',
+    icon: PieChart,
+    path: '/balance',
+  },
+  {
+    title: 'Gastos Edenred',
+    icon: Fuel,
+    path: '/combustibles',
+  },
+];
+
+// Item separado para Registro de Facturas S/. + (ubicado fuera de la lista principal, arriba de v2.2)
+const itemFacturasMayores = {
+  title: 'Registro de Facturas S/. +',
+  icon: Receipt,
+  path: '/facturas-mayores',
+};
+
 /**
  * Sidebar Responsivo Premium con diseño colapsable y estados de alta fidelidad.
  * Utiliza gradientes institucionales y micro-animaciones superiores.
@@ -32,51 +78,6 @@ const Sidebar = () => {
   const logoPath = (import.meta.env.VITE_SURGI_LOGO).replace(/^\//, '');
   const logoUrl = apiUrl ? `${apiUrl}/${logoPath}` : `/${logoPath}`;
 
-  const menuItems = [
-    {
-      title: 'Cuadre de Caja',
-      icon: Wallet,
-      path: '/asignacion-presupuesto',
-    },
-    {
-      title: 'Mis Solicitudes',
-      icon: FileText,
-      path: '/mis-solicitudes',
-    },
-    {
-      title: 'Aprobaciones',
-      icon: FileCheck,
-      path: '/aprobaciones',
-    },
-    {
-      title: 'Gastos Motorizados',
-      icon: Bike,
-      path: '/gastos-motorizados',
-    },
-    {
-      title: 'Cierre de Caja',
-      icon: History,
-      path: '/cierre-caja',
-    },
-    {
-      title: 'Balance Semanal',
-      icon: PieChart,
-      path: '/balance',
-    },
-    {
-      title: 'Gastos Edenred',
-      icon: Fuel,
-      path: '/combustibles',
-    },
-  ];
-
-  // Item separado para Registro de Facturas S/. + (ubicado fuera de la lista principal, arriba de v2.2)
-  const itemFacturasMayores = {
-    title: 'Registro de Facturas S/. +',
-    icon: Receipt,
-    path: '/facturas-mayores',
-  };
-
   // Filtrar estrictamente por permisos del usuario (Gerencia de Operaciones / Finanzas / Superusuario)
   const filteredItems = useMemo(() => {
     return menuItems.filter((item) => puedeAccederRuta(item.path, user));
@@ -86,7 +87,8 @@ const Sidebar = () => {
     return puedeAccederRuta(itemFacturasMayores.path, user);
   }, [user]);
 
-  const SidebarContent = () => (
+  // Contenido compartido por el menú de escritorio y el de celular
+  const contenidoSidebar = (
     <div className="flex flex-col h-full bg-brand-dark text-white relative">
       {/* Brand Header */}
       <div className={`flex items-center justify-between p-6 mb-2 ${collapsed ? 'flex-col gap-4' : 'flex-row'}`}>
@@ -196,7 +198,7 @@ const Sidebar = () => {
           ${collapsed ? 'w-24' : 'w-72'}
         `}
       >
-        <SidebarContent />
+        {contenidoSidebar}
       </aside>
 
       {/* Overlay & Sidebar Móvil */}
@@ -204,7 +206,7 @@ const Sidebar = () => {
         <div className="fixed inset-0 z-[60] md:hidden">
           <div className="absolute inset-0 bg-brand-dark/80 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
           <aside className={`absolute inset-y-0 left-0 transition-all duration-300 ${collapsed ? 'w-20' : 'w-72'} bg-brand-dark shadow-2xl animate-in slide-in-from-left`}>
-            <SidebarContent />
+            {contenidoSidebar}
           </aside>
         </div>
       )}

@@ -30,13 +30,12 @@ import {
   Square
 } from 'lucide-react';
 import { fetchAuth, extraerMensajeError } from '../utils/fetchAuth';
-import { resolverUrlAdjunto } from '../utils/archivoUtil';
 import ModalVisorComprobante from '../components/ModalVisorComprobante';
 import Combobox from '../components/Combobox';
 import Toast from '../components/Toast';
 import { useUserStore } from '../store/userStore';
 import { CLAVES_CATALOGO, leerDeCache, guardarEnCache } from '../utils/catalogoCache';
-import { esSoloRegistradorFacturas, esSuperusuario, esGerenteOperaciones } from '../utils/permisos';
+import { esSoloRegistradorFacturas } from '../utils/permisos';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -142,6 +141,20 @@ const extraerId = (item) => {
 // COMPONENTE PRINCIPAL: REGISTRO DE FACTURAS S/. +
 // ==============================================================================
 
+// Valores iniciales del formulario de creación / edición (la fecha se calcula al abrirlo)
+const crearEstadoInicialForm = () => ({
+  nro_factura: '',
+  fecha_emision: new Date().toISOString().split('T')[0],
+  proveedor_id: '',
+  area_id: '',
+  tipo_pago: 'AL CONTADO',
+  fecha_expiracion: '', // Solo se usa y envía si tipo_pago === 'CREDITO'
+  monto: '',
+  motivo: '',
+  detalle: '',
+  adjunto: null,
+});
+
 const RegistroFacturasMayores = () => {
   // Estados de datos principales
   const [gastos, setGastos] = useState([]);
@@ -156,7 +169,6 @@ const RegistroFacturasMayores = () => {
   const [areas, setAreas] = useState([]);
   const [proveedores, setProveedores] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
-  const [cargandoCatalogos, setCargandoCatalogos] = useState(false);
 
   // Lista dinámica de meses para filtro por emisión
   const listaMeses = useMemo(() => generarMesesDinamicos(), []);
@@ -167,7 +179,6 @@ const RegistroFacturasMayores = () => {
   const [filtroArea, setFiltroArea] = useState('');
   const [filtroTipoPago, setFiltroTipoPago] = useState('');
   const [filtroEstado, setFiltroEstado] = useState('TODOS'); // 'TODOS' | 'PENDIENTES' | 'REVISADOS' | 'ENVIADOS'
-  const [mostrarFiltrosAvanzados, setMostrarFiltrosAvanzados] = useState(false);
   const [cargandoTodosParalelo, setCargandoTodosParalelo] = useState(false);
 
   // Selección de filas y conmutación masiva
@@ -200,21 +211,9 @@ const RegistroFacturasMayores = () => {
     });
   }, []);
 
-  // Formulario de creación / edición
-  const estadoInicialForm = {
-    nro_factura: '',
-    fecha_emision: new Date().toISOString().split('T')[0],
-    proveedor_id: '',
-    area_id: '',
-    tipo_pago: 'AL CONTADO',
-    fecha_expiracion: '', // Solo se usa y envía si tipo_pago === 'CREDITO'
-    monto: '',
-    motivo: '',
-    detalle: '',
-    adjunto: null,
-  };
 
-  const [formData, setFormData] = useState(estadoInicialForm);
+
+  const [formData, setFormData] = useState(crearEstadoInicialForm);
   const [guardando, setGuardando] = useState(false);
 
   // Estados para creación rápida de Proveedor dentro del modal
@@ -237,7 +236,6 @@ const RegistroFacturasMayores = () => {
    * Carga los catálogos de Proveedores y Áreas de la empresa.
    */
   const cargarCatalogos = useCallback(async () => {
-    setCargandoCatalogos(true);
     try {
       const [resProv, resArea] = await Promise.all([
         fetchAuth(`${API_URL}/RC_Proveedor/?top=1000&format=json`),
@@ -269,8 +267,6 @@ const RegistroFacturasMayores = () => {
       }
     } catch (error) {
       console.error('[RegistroFacturasMayores] Error al cargar catálogos:', error);
-    } finally {
-      setCargandoCatalogos(false);
     }
   }, []);
 
@@ -431,17 +427,6 @@ const RegistroFacturasMayores = () => {
     });
   }, [proveedores]);
 
-  // Escuchar evento para abrir nueva factura desde el Header
-  useEffect(() => {
-    const manejarAbrirNuevaFactura = () => {
-      abrirModalCrear();
-    };
-
-    window.addEventListener('abrir-modal-nueva-factura', manejarAbrirNuevaFactura);
-    return () => {
-      window.removeEventListener('abrir-modal-nueva-factura', manejarAbrirNuevaFactura);
-    };
-  }, []);
 
   // ============================================================================
   // FILTRADO REACTIVO EN MEMORIA Y KPIS DINÁMICOS
@@ -842,16 +827,28 @@ const RegistroFacturasMayores = () => {
   /**
    * Abre el modal para registrar una nueva factura.
    */
-  const abrirModalCrear = () => {
+  const abrirModalCrear = useCallback(() => {
     setGastoSeleccionado(null);
-    setFormData(estadoInicialForm);
+    setFormData(crearEstadoInicialForm());
     setPasoFormulario(1);
     setModoCrearProveedor(false);
     setNuevoProveedor({ nro_ruc: '', razon_social: '' });
     setAvisoRucProveedor(null);
     setModoCrearArea(false);
     setModalFormularioAbierto(true);
-  };
+  }, []);
+
+  // Escuchar evento para abrir nueva factura desde el Header
+  useEffect(() => {
+    const manejarAbrirNuevaFactura = () => {
+      abrirModalCrear();
+    };
+
+    window.addEventListener('abrir-modal-nueva-factura', manejarAbrirNuevaFactura);
+    return () => {
+      window.removeEventListener('abrir-modal-nueva-factura', manejarAbrirNuevaFactura);
+    };
+  }, [abrirModalCrear]);
 
   /**
    * Abre el modal para editar una factura existente.
@@ -919,7 +916,7 @@ const RegistroFacturasMayores = () => {
   const confirmarDescarteYCerrar = () => {
     setModalConfirmarCerrar(false);
     setModalFormularioAbierto(false);
-    setFormData(estadoInicialForm);
+    setFormData(crearEstadoInicialForm());
     setModoCrearProveedor(false);
     setNuevoProveedor({ nro_ruc: '', razon_social: '', nombre_comercial: '' });
   };

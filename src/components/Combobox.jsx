@@ -210,10 +210,9 @@ const Combobox = ({
   };
 
   // Escuchar redimensionamiento y scroll global para mantener anclado el menú flotante
+  // (la posición inicial ya la calcula handleAbrir antes de abrir)
   useEffect(() => {
     if (!abierto) return;
-
-    actualizarPosicion();
 
     const onScrollOrResize = () => {
       actualizarPosicion();

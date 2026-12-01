@@ -18,7 +18,6 @@ import {
   Download
 } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
-import { useCatalogoStore } from '../store/catalogoStore';
 import { fetchAuth, extraerMensajeError } from '../utils/fetchAuth';
 import { obtenerTipoCaja } from '../utils/tipoCaja';
 import { esArchivoPdf, resolverUrlAdjunto } from '../utils/archivoUtil';
@@ -59,7 +58,6 @@ const formatearFechaHora = (fecha) => {
 
 export default function GastosMotorizados() {
   const { user } = useUserStore();
-  const { entidades } = useCatalogoStore();
   const navigate = useNavigate();
 
   // Protección estricta: Solo Gerente de Operaciones y Superusuario
@@ -236,7 +234,7 @@ export default function GastosMotorizados() {
   }, [solicitudes]);
 
   const solicitudesPendientes = useMemo(() => {
-    return solicitudes.filter((r) => !Boolean(r.revisado || r.revision));
+    return solicitudes.filter((r) => !(r.revisado || r.revision));
   }, [solicitudes]);
 
   const solicitudesFiltradas = useMemo(() => {
@@ -271,7 +269,7 @@ export default function GastosMotorizados() {
 
   const alternarRevision = async (req) => {
     if (procesandoRevisionId) return;
-    const nuevoEstado = !Boolean(req.revisado || req.revision);
+    const nuevoEstado = !(req.revisado || req.revision);
     setProcesandoRevisionId(req.id);
     try {
       const res = await fetchAuth(`${API_URL}/Requerimiento_CajaChica/${req.id}/revisar/?format=json`, {

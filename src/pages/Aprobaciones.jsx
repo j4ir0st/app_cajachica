@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -250,7 +250,7 @@ const Aprobaciones = () => {
   // CARGA DE DATOS (SOLICITUDES LIQUIDADAS PENDIENTES DE AUDITORÍA)
   // ============================================================================
 
-  const cargarSolicitudes = async () => {
+  const cargarSolicitudes = useCallback(async () => {
     setCargando(true);
     try {
       const parametros = new URLSearchParams({
@@ -291,11 +291,11 @@ const Aprobaciones = () => {
     } finally {
       setCargando(false);
     }
-  };
+  }, [esGerente, esSuper, esMando]);
 
   useEffect(() => {
     cargarSolicitudes();
-  }, []);
+  }, [cargarSolicitudes]);
 
   // Carga perezosa de usuarios si no están en memoria/caché para la clasificación por empresa
   useEffect(() => {
@@ -592,7 +592,7 @@ const Aprobaciones = () => {
 
       // Regla: Coordinadores o Jefes solo ven rendiciones pendientes de revisión gerencial (revisado === false).
       // Lo que el gerente ya revisó no debe mostrarse a los mandos.
-      base = base.filter((r) => !Boolean(r.revisado || r.revision));
+      base = base.filter((r) => !(r.revisado || r.revision));
     }
 
     // 2. Búsqueda por texto o ID
@@ -626,13 +626,13 @@ const Aprobaciones = () => {
       if (filtroRevision === 'REVISADOS') {
         base = base.filter((r) => Boolean(r.revisado || r.revision));
       } else if (filtroRevision === 'PENDIENTES') {
-        base = base.filter((r) => !Boolean(r.revisado || r.revision));
+        base = base.filter((r) => !(r.revisado || r.revision));
       }
     } else if (esMando) {
       if (filtroRevision === 'REVISADOS') {
         base = base.filter((r) => Boolean(r.aprobado));
       } else if (filtroRevision === 'PENDIENTES') {
-        base = base.filter((r) => !Boolean(r.aprobado));
+        base = base.filter((r) => !r.aprobado);
       }
     }
 
@@ -677,11 +677,11 @@ const Aprobaciones = () => {
       if (filtroRevision === 'REVISADOS') {
         base = base.filter((r) => Boolean(r.revisado || r.revision));
       } else {
-        base = base.filter((r) => !Boolean(r.revisado || r.revision));
+        base = base.filter((r) => !(r.revisado || r.revision));
       }
     } else if (!esSuper && esMando) {
       // Para jefes o coordinadores, solo contabilizar lo pendiente de revisión
-      base = base.filter((r) => !Boolean(r.revisado || r.revision));
+      base = base.filter((r) => !(r.revisado || r.revision));
     }
 
     const c = {
@@ -700,7 +700,7 @@ const Aprobaciones = () => {
       }
     }
     return c;
-  }, [solicitudes, busqueda, esGerente, filtroRevision, usuarios]);
+  }, [solicitudes, busqueda, esGerente, esSuper, esMando, filtroRevision, usuarios]);
 
   // Identificador textual del tipo de caja actualmente filtrado
   const etiquetaTipoCajaFiltro = useMemo(() => {
@@ -770,7 +770,10 @@ const Aprobaciones = () => {
     }, 400);
 
     return () => clearTimeout(temporizador);
-  }, [busqueda, solicitudes.length, solicitudesFiltradas.length]);
+    // Se vigila solicitudes.length (no la lista completa) para no reprogramar la búsqueda remota
+    // cada vez que cambia el estado de una rendición ya cargada.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busqueda, solicitudes.length, solicitudesFiltradas.length, esGerente, esSuper, esMando]);
 
   // ============================================================================
   // TOTALES Y KPIS DE REVISIÓN GERENCIAL Y AUDITORÍA
@@ -1673,24 +1676,24 @@ const Aprobaciones = () => {
                           onClick={(e) => handleToggleAprobacionJefe(req, e)}
                           disabled={conmutandoAprobacionId === req.id}
                           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-black text-[10px] transition-all shrink-0 cursor-pointer shadow-xs active:scale-95 ${
-                            Boolean(req.aprobado)
+                            req.aprobado
                               ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
                               : 'bg-amber-50 hover:bg-emerald-50 text-amber-800 hover:text-emerald-700 border-amber-200 hover:border-emerald-300'
                           }`}
                           title={
-                            Boolean(req.aprobado)
+                            req.aprobado
                               ? `${obtenerTooltipAprobacion(req, usuarios)}. Clic para desmarcar`
                               : 'Requerimiento pendiente de aprobación. Clic para aprobar'
                           }
                         >
                           {conmutandoAprobacionId === req.id ? (
                             <RefreshCw size={12} className="animate-spin text-current" />
-                          ) : Boolean(req.aprobado) ? (
+                          ) : req.aprobado ? (
                             <CheckCircle2 size={13} className="text-white" />
                           ) : (
                             <Clock size={13} className="text-amber-600" />
                           )}
-                          <span>{Boolean(req.aprobado) ? 'Aprobado' : 'Por Aprobar'}</span>
+                          <span>{req.aprobado ? 'Aprobado' : 'Por Aprobar'}</span>
                         </button>
                       )}
 
@@ -1905,18 +1908,18 @@ const Aprobaciones = () => {
                             onClick={(e) => handleToggleAprobacionJefe(req, e)}
                             disabled={conmutandoAprobacionId === req.id}
                             title={
-                              Boolean(req.aprobado)
+                              req.aprobado
                                 ? `${obtenerTooltipAprobacion(req, usuarios)}. Clic para desmarcar`
                                 : 'Requerimiento pendiente de aprobación. Clic para aprobar'
                             }
                             className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border font-black text-[10px] transition-all shadow-xs ${
-                              Boolean(req.aprobado)
+                              req.aprobado
                                 ? 'bg-emerald-600 text-white border-emerald-700'
                                 : 'bg-amber-50 text-amber-800 border-amber-200'
                             }`}
                           >
-                            {Boolean(req.aprobado) ? <CheckCircle2 size={11} /> : <Clock size={11} />}
-                            <span>{Boolean(req.aprobado) ? 'Aprobado' : 'Por Aprobar'}</span>
+                            {req.aprobado ? <CheckCircle2 size={11} /> : <Clock size={11} />}
+                            <span>{req.aprobado ? 'Aprobado' : 'Por Aprobar'}</span>
                           </button>
                         ) : (
                           <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-lg border bg-blue-50 text-blue-600 border-blue-200 flex items-center gap-1">
@@ -2313,25 +2316,25 @@ const Aprobaciones = () => {
                     onClick={(e) => handleToggleRevision(solicitudAuditoria, e)}
                     disabled={conmutandoId === solicitudAuditoria.id || conmutandoMasivo}
                     className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 ${
-                      Boolean(solicitudAuditoria.revisado || solicitudAuditoria.revision)
+                      solicitudAuditoria.revisado || solicitudAuditoria.revision
                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
                         : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                     }`}
                     title={
-                      Boolean(solicitudAuditoria.revisado || solicitudAuditoria.revision)
+                      solicitudAuditoria.revisado || solicitudAuditoria.revision
                         ? 'Solicitud revisada/aprobada. Clic para desmarcar.'
                         : 'Marcar solicitud como revisada/aprobada.'
                     }
                   >
                     {conmutandoId === solicitudAuditoria.id ? (
                       <RefreshCw size={13} className="animate-spin text-current" />
-                    ) : Boolean(solicitudAuditoria.revisado || solicitudAuditoria.revision) ? (
+                    ) : solicitudAuditoria.revisado || solicitudAuditoria.revision ? (
                       <CheckCircle2 size={14} className="text-white" />
                     ) : (
                       <Clock size={14} className="text-emerald-700" />
                     )}
                     <span>
-                      {Boolean(solicitudAuditoria.revisado || solicitudAuditoria.revision)
+                      {solicitudAuditoria.revisado || solicitudAuditoria.revision
                         ? 'Revisado / Aprobado'
                         : 'Aprobar / Marcar Revisado'}
                     </span>
@@ -2345,25 +2348,25 @@ const Aprobaciones = () => {
                     onClick={(e) => handleToggleAprobacionJefe(solicitudAuditoria, e)}
                     disabled={conmutandoAprobacionId === solicitudAuditoria.id}
                     className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 ${
-                      Boolean(solicitudAuditoria.aprobado)
+                      solicitudAuditoria.aprobado
                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
                         : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                     }`}
                     title={
-                      Boolean(solicitudAuditoria.aprobado)
+                      solicitudAuditoria.aprobado
                         ? `${obtenerTooltipAprobacion(solicitudAuditoria, usuarios)}. Clic para desmarcar.`
                         : 'Aprobar requerimiento como jefe de área.'
                     }
                   >
                     {conmutandoAprobacionId === solicitudAuditoria.id ? (
                       <RefreshCw size={13} className="animate-spin text-current" />
-                    ) : Boolean(solicitudAuditoria.aprobado) ? (
+                    ) : solicitudAuditoria.aprobado ? (
                       <CheckCircle2 size={14} className="text-white" />
                     ) : (
                       <Clock size={14} className="text-emerald-700" />
                     )}
                     <span>
-                      {Boolean(solicitudAuditoria.aprobado)
+                      {solicitudAuditoria.aprobado
                         ? 'Aprobado'
                         : 'Aprobar Requerimiento'}
                     </span>
