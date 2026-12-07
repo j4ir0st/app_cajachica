@@ -730,26 +730,25 @@ const RegistroCombustibles = () => {
 
   // ============================================================================
   // EXPORTACIÓN A EXCEL
-  // Si hay seleccionados se envía ?ids=...; de lo contrario el backend filtra revisados=true & enviados=false
+  // Si hay seleccionados se envían los ids por POST (body JSON): por GET la URL supera el límite
+  // de 2048 caracteres de IIS con cientos de registros. Sin selección, GET y el backend filtra
+  // revisados=true & enviados=false.
   // ============================================================================
 
   const manejarExportarExcel = async () => {
     setDescargandoExcel(true);
     try {
-      const params = new URLSearchParams();
-      if (seleccionados.size > 0) {
-        params.append('ids', Array.from(seleccionados).join(','));
-      }
+      const urlExcel = `${API_URL}/RC_GastosCombustibles/descargar_excel/`;
+      const aceptarExcel =
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream, */*';
 
-      const queryUrl = params.toString()
-        ? `${API_URL}/RC_GastosCombustibles/descargar_excel/?${params.toString()}`
-        : `${API_URL}/RC_GastosCombustibles/descargar_excel/`;
-
-      const respuesta = await fetchAuth(queryUrl, {
-        headers: {
-          Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream, */*',
-        },
-      });
+      const respuesta = seleccionados.size > 0
+        ? await fetchAuth(urlExcel, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: aceptarExcel },
+            body: JSON.stringify({ ids: Array.from(seleccionados).map(Number) }),
+          })
+        : await fetchAuth(urlExcel, { headers: { Accept: aceptarExcel } });
 
       if (!respuesta.ok) {
         const errorMsg = await extraerMensajeError(respuesta);
