@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Fuel,
   Plus,
@@ -876,6 +877,16 @@ const RegistroCombustibles = () => {
     };
   }, [abrirModalCrear]);
 
+  // Abrir el modal al llegar desde el botón de combustible del Header (otra vista, en celular)
+  const ubicacion = useLocation();
+  const navegar = useNavigate();
+  useEffect(() => {
+    if (!ubicacion.state?.abrirNuevoCombustible) return;
+    abrirModalCrear();
+    // Limpiar el estado para que no se reabra al recargar o volver atrás
+    navegar(ubicacion.pathname, { replace: true, state: null });
+  }, [ubicacion.state, ubicacion.pathname, abrirModalCrear, navegar]);
+
   const abrirModalEditar = (item) => {
     if (item.enviado) {
       mostrarMensaje('No se puede editar un registro que ya fue enviado/descargado.', 'advertencia');
@@ -1051,7 +1062,9 @@ const RegistroCombustibles = () => {
   };
 
   /**
-   * Consulta SUNAT rápida para el modal de nuevo proveedor.
+   * Consulta rápida del RUC para el modal de nuevo proveedor.
+   * Usa OpenRUC (padrón público de SUNAT), igual que Facturas S/. + y Nueva Solicitud.
+   * Se llama con fetch simple: es un servicio externo y no debe recibir el token de la app.
    */
   const consultarRucProveedorSunat = async (ruc) => {
     const rucLimpio = String(ruc || '').trim();
@@ -1060,39 +1073,54 @@ const RegistroCombustibles = () => {
     if (rucLimpio.startsWith('10')) {
       setAvisoRucProveedor({
         tipo: 'advertencia',
-        texto: 'La consulta SUNAT solo admite RUC 20. Ingrese la Razón Social manualmente.',
+        texto: 'La consulta automática solo admite RUC 20. Ingrese la Razón Social manualmente.',
       });
       return;
     }
 
-    if (rucLimpio.startsWith('20')) {
-      setConsultandoRucSunat(true);
-      setAvisoRucProveedor(null);
-      try {
-        const respuesta = await fetchAuth(`https://open.sunat.pe/api/v1/ruc/${rucLimpio}`, {
-          headers: { Accept: 'application/json' },
-        });
+    if (!rucLimpio.startsWith('20')) {
+      setAvisoRucProveedor({
+        tipo: 'advertencia',
+        texto: 'RUC con formato no estándar. Ingrese la Razón Social manualmente.',
+      });
+      return;
+    }
 
-        if (respuesta.ok) {
-          const datos = await respuesta.json();
-          const razon = datos.razon_social || datos.nombre_o_razon_social || '';
-          if (razon) {
-            setNuevoProveedor((prev) => ({
-              ...prev,
-              razon_social: razon.toUpperCase(),
-              nombre_comercial: prev.nombre_comercial || (datos.nombre_comercial || '').toUpperCase(),
-            }));
-            setAvisoRucProveedor({
-              tipo: 'exito',
-              texto: `Razón social obtenida: ${razon}`,
-            });
-          }
-        }
-      } catch (err) {
-        console.warn('[RegistroCombustibles] Fallo consulta SUNAT:', err);
-      } finally {
-        setConsultandoRucSunat(false);
+    setConsultandoRucSunat(true);
+    setAvisoRucProveedor(null);
+    try {
+      const respuesta = await fetch(`https://openruc.com/api/ruc/${rucLimpio}`);
+      if (!respuesta.ok) {
+        setAvisoRucProveedor({
+          tipo: 'error',
+          texto: 'No se encontró información en SUNAT para este RUC. Ingrese la Razón Social manualmente.',
+        });
+        return;
       }
+
+      const datos = await respuesta.json();
+      const razon = String(datos?.razon_social || '').trim();
+      if (!razon) {
+        setAvisoRucProveedor({
+          tipo: 'error',
+          texto: 'No se obtuvo la Razón Social de SUNAT. Ingrésela manualmente.',
+        });
+        return;
+      }
+
+      setNuevoProveedor((prev) => ({ ...prev, razon_social: razon.toUpperCase() }));
+      setAvisoRucProveedor({
+        tipo: 'exito',
+        texto: `Razón social obtenida: ${razon}`,
+      });
+    } catch (err) {
+      console.warn('[RegistroCombustibles] Fallo consulta RUC:', err);
+      setAvisoRucProveedor({
+        tipo: 'error',
+        texto: 'Error de conexión al consultar el RUC. Ingrese la Razón Social manualmente.',
+      });
+    } finally {
+      setConsultandoRucSunat(false);
     }
   };
 
