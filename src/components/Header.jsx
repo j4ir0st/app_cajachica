@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, ChevronDown, Bell, User, Search, PlusCircle, Plus, RefreshCw, Settings, Receipt } from 'lucide-react';
+import { LogOut, ChevronDown, Bell, User, Search, PlusCircle, Plus, RefreshCw, Settings, Receipt, Fuel } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
+import { puedeAccederRuta } from '../utils/permisos';
 import { useCatalogoStore } from '../store/catalogoStore';
 import { limpiarCatalogos } from '../utils/catalogoCache';
 
@@ -23,6 +24,7 @@ const Header = () => {
   // Verifica si el usuario está en vistas con botones contextuales
   const esVistaFacturasMayores = location.pathname === '/facturas-mayores';
   const esVistaCombustibles = location.pathname === '/combustibles';
+  const puedeVerCombustibles = puedeAccederRuta('/combustibles', user);
 
   // Cerrar el menú desplegable al hacer clic fuera
   useEffect(() => {
@@ -90,7 +92,7 @@ const Header = () => {
   const esAdmin = Boolean(user?.is_staff || user?.is_superuser);
 
   return (
-    <header className="bg-white/90 backdrop-blur-md border-b border-gray-100 h-20 md:h-24 flex items-center justify-between px-6 md:px-10 sticky top-0 z-40 transition-premium shadow-sm">
+    <header className="bg-white/90 backdrop-blur-md border-b border-gray-100 h-20 md:h-24 flex items-center justify-between px-4 sm:px-6 md:px-10 sticky top-0 z-40 transition-premium shadow-sm">
       {/* Título y Búsqueda (Desktop) */}
       <div className="flex items-center gap-10">
         <div className="flex flex-col gap-0 leading-none">
@@ -135,7 +137,7 @@ const Header = () => {
       </div>
 
       {/* Acciones e Info de Usuario */}
-      <div className="flex items-center gap-3 sm:gap-6">
+      <div className="flex items-center gap-2 sm:gap-6">
         {/* Botón Principal de Acción (Nueva Rendición, Nueva Factura o Nuevo Combustible) */}
         {esVistaFacturasMayores ? (
           <button
@@ -147,15 +149,39 @@ const Header = () => {
             <span className="hidden sm:inline tracking-wider">NUEVA FACTURA</span>
           </button>
         ) : esVistaCombustibles ? (
+          <>
           <button
             onClick={() => window.dispatchEvent(new CustomEvent('abrir-modal-nuevo-combustible'))}
             title="Registrar Gasto de Combustible"
             className="flex items-center justify-center gap-1.5 sm:gap-2 bg-gradient-to-r from-amber-600 to-orange-700 text-white font-black text-xs px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl sm:rounded-2xl shadow-md shadow-amber-600/25 hover:shadow-lg hover:shadow-amber-600/35 hover:scale-105 active:scale-95 transition-all group shrink-0"
           >
-            <Plus size={22} strokeWidth={3} className="w-5 h-5 sm:w-4 sm:h-4 transition-transform group-hover:rotate-90 duration-300 shrink-0" />
+            <Fuel size={22} strokeWidth={2.5} className="w-5 h-5 sm:w-4 sm:h-4 transition-transform group-hover:scale-110 duration-300 shrink-0" />
             <span className="hidden sm:inline tracking-wider">NUEVO COMBUSTIBLE</span>
           </button>
+          {/* Acceso a Nueva Rendición de caja chica también desde Gastos Edenred */}
+          <button
+            onClick={() => navigate('/nueva-solicitud')}
+            title="Crear Nueva Rendición"
+            aria-label="Crear Nueva Rendición"
+            className="flex items-center justify-center gap-1.5 sm:gap-2 bg-gradient-to-r from-brand-primary to-brand-secondary text-white font-black text-xs px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl sm:rounded-2xl shadow-md shadow-brand-primary/25 hover:shadow-lg hover:shadow-brand-primary/35 hover:scale-105 active:scale-95 transition-all group shrink-0"
+          >
+            <Plus size={22} strokeWidth={3} className="w-5 h-5 sm:w-4 sm:h-4 transition-transform group-hover:rotate-90 duration-300 shrink-0" />
+            <span className="hidden sm:inline tracking-wider">NUEVA RENDICIÓN</span>
+          </button>
+          </>
         ) : (
+          <>
+          {/* Acceso rápido a Gastos Edenred (solo celular): se paga con tarjeta, no con caja chica */}
+          {puedeVerCombustibles && (
+            <button
+              onClick={() => navigate('/combustibles', { state: { abrirNuevoCombustible: true } })}
+              title="Registrar Gasto de Combustible (Edenred)"
+              aria-label="Registrar Gasto de Combustible (Edenred)"
+              className="flex sm:hidden items-center justify-center bg-gradient-to-r from-amber-600 to-orange-700 text-white px-2.5 py-2 rounded-xl shadow-md shadow-amber-600/25 active:scale-95 transition-all shrink-0"
+            >
+              <Fuel size={22} strokeWidth={2.5} className="w-5 h-5 shrink-0" />
+            </button>
+          )}
           <button
             onClick={() => navigate('/nueva-solicitud')}
             title="Crear Nueva Rendición"
@@ -164,6 +190,7 @@ const Header = () => {
             <Plus size={22} strokeWidth={3} className="w-5 h-5 sm:w-4 sm:h-4 transition-transform group-hover:rotate-90 duration-300 shrink-0" />
             <span className="hidden sm:inline tracking-wider">NUEVA RENDICIÓN</span>
           </button>
+          </>
         )}
 
         {/* Botón de Actualizar Liquidaciones (Exclusivo para vista móvil) */}

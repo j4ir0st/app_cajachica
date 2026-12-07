@@ -72,7 +72,10 @@ const itemFacturasMayores = {
  */
 const Sidebar = () => {
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  // En celular (< md) el menú se muestra abierto al entrar, para que elijan primero la sección
+  const [mobileOpen, setMobileOpen] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  );
   const { user } = useUserStore();
   const apiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
   const logoPath = (import.meta.env.VITE_SURGI_LOGO).replace(/^\//, '');
