@@ -33,7 +33,8 @@ import {
   AlertTriangle,
   CheckSquare,
   Square,
-  Loader2
+  Loader2,
+  Upload
 } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
 import { useCatalogoStore } from '../store/catalogoStore';
@@ -168,6 +169,10 @@ const BalanceSemanal = () => {
   const [mostrarModalRevertir, setMostrarModalRevertir] = useState(false);
   const [revirtiendoCierre, setRevirtiendoCierre] = useState(false);
   const [actualizandoReembolso, setActualizandoReembolso] = useState(false);
+  const [modalImportarAbierto, setModalImportarAbierto] = useState(false);
+  const [archivoExcelImportar, setArchivoExcelImportar] = useState(null);
+  const [importandoExcel, setImportandoExcel] = useState(false);
+  const [erroresImportacion, setErroresImportacion] = useState([]);
   const [correoDestinatarios, setCorreoDestinatarios] = useState('jdcastillo@surgicorperu.com');
   const [correoMensaje, setCorreoMensaje] = useState(
     'Estimada Jessica,\n\nAdjunto el reporte de cierre semanal de Caja Chica con el desglose en Excel y PDF correspondiente para su respectiva revisión y trámite de reembolso.\n\nSaludos cordiales.'
@@ -1187,6 +1192,87 @@ const BalanceSemanal = () => {
   };
 
   // ============================================================================
+  // IMPORTACIÓN DESDE EXCEL (requerimientos cerrados con IDs hacia el balance)
+  // ============================================================================
+
+  const cerrarModalImportar = () => {
+    if (importandoExcel) return;
+    setModalImportarAbierto(false);
+    setArchivoExcelImportar(null);
+    setErroresImportacion([]);
+  };
+
+  const manejarImportarExcel = async () => {
+    if (!archivoExcelImportar) {
+      setNotificacion({ tipo: 'error', titulo: 'Archivo requerido', mensaje: 'Seleccione un archivo Excel (.xlsx o .xls).' });
+      return;
+    }
+
+    setImportandoExcel(true);
+    setErroresImportacion([]);
+    try {
+      const cuerpo = new FormData();
+      cuerpo.append('archivo', archivoExcelImportar);
+
+      const res = await fetchAuth(`${API_URL}/Requerimiento_CajaChica/importar_excel/`, {
+        method: 'POST',
+        body: cuerpo,
+      });
+
+      const resultado = await res.clone().json().catch(() => ({}));
+      const errores = Array.isArray(resultado.errores) ? resultado.errores : [];
+
+      if (!res.ok) {
+        if (errores.length > 0) {
+          setErroresImportacion(errores);
+          throw new Error(`El archivo tiene ${errores.length} error(es). Revise el detalle en la ventana de importación.`);
+        }
+        throw new Error(await extraerMensajeError(res));
+      }
+
+      const creados = resultado.creados ?? resultado.cantidad ?? 'varios';
+      await cargarSaldosSemanales(true);
+
+      if (errores.length > 0) {
+        // Importación parcial: se mantiene el modal abierto para mostrar las filas rechazadas
+        setErroresImportacion(errores);
+        setNotificacion({
+          tipo: 'advertencia',
+          titulo: 'Importación Parcial',
+          mensaje: `Se importaron ${creados} registros; ${errores.length} fila(s) fueron rechazadas.`,
+        });
+        return;
+      }
+
+      setNotificacion({
+        tipo: 'success',
+        titulo: 'Importación Completada',
+        mensaje: `Se importaron ${creados} registros al balance semanal correctamente.`,
+      });
+      setModalImportarAbierto(false);
+      setArchivoExcelImportar(null);
+    } catch (err) {
+      console.error('[BalanceSemanal] Error al importar Excel:', err);
+      setNotificacion({
+        tipo: 'error',
+        titulo: 'Error al Importar',
+        mensaje: err.message || 'Error al importar archivo Excel.',
+      });
+    } finally {
+      setImportandoExcel(false);
+    }
+  };
+
+  /** Convierte un error de fila (string u objeto) en texto legible. */
+  const describirErrorFila = (error) => {
+    if (typeof error === 'string') return error;
+    if (!error || typeof error !== 'object') return String(error);
+    const fila = error.fila ?? error.row;
+    const detalle = error.error ?? error.mensaje ?? error.detail ?? JSON.stringify(error);
+    return fila != null ? `Fila ${fila}: ${detalle}` : detalle;
+  };
+
+  // ============================================================================
   // RENDERIZADO
   // ============================================================================
 
@@ -1225,6 +1311,19 @@ const BalanceSemanal = () => {
           >
             <RefreshCw size={15} className={cargandoSemanas ? 'animate-spin text-brand-primary' : ''} />
           </button>
+
+          {/* Botón Importar Excel (requerimientos cerrados hacia el balance) */}
+          {puedeEditarRequerimientos && (
+            <button
+              type="button"
+              onClick={() => setModalImportarAbierto(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-white border border-gray-200 hover:border-brand-primary text-gray-700 hover:text-brand-primary text-xs font-bold shadow-xs hover:scale-[1.02] active:scale-[0.98] transition-all"
+              title="Importar registros cerrados desde Excel (.xlsx)"
+            >
+              <Upload size={15} />
+              <span className="hidden sm:inline">Importar Excel</span>
+            </button>
+          )}
 
           {semanaSeleccionada && (
             <div className="flex items-center gap-1.5 sm:gap-2">
@@ -2257,6 +2356,111 @@ const BalanceSemanal = () => {
                 className="px-4 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-white transition-all"
               >
                 Cerrar
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ========================================================================
+          MODAL IMPORTAR EXCEL (REQUERIMIENTOS CERRADOS → BALANCE SEMANAL)
+         ======================================================================== */}
+      {modalImportarAbierto && createPortal(
+        <div
+          className="fixed inset-0 !m-0 z-50 flex items-center justify-center bg-brand-dark/70 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto animate-fade-in"
+          onClick={cerrarModalImportar}
+        >
+          <div
+            className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-gray-100 flex flex-col max-h-[90vh] overflow-hidden animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-emerald-50/80 border-b border-emerald-100 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-emerald-100 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-brand-dark">Importar al Balance Semanal</h3>
+                  <span className="text-[10px] text-gray-400 font-bold">Carga masiva vía Excel (.xlsx, .xls)</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={importandoExcel}
+                onClick={cerrarModalImportar}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 hover:bg-white/80 transition-colors"
+                title="Cerrar ventana"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 overflow-y-auto flex-1 text-xs">
+              <p className="text-[11px] text-gray-500 leading-relaxed">
+                Seleccione el archivo Excel exportado de su base con los requerimientos <strong>cerrados</strong> y sus IDs.
+                Los registros se incorporarán a los cierres semanales correspondientes.
+              </p>
+
+              <label className="flex flex-col items-center justify-center w-full py-6 px-4 border-2 border-dashed border-gray-200 hover:border-emerald-400 rounded-2xl bg-gray-50/60 hover:bg-emerald-50/40 cursor-pointer transition-colors text-center">
+                <Upload size={22} className="text-emerald-600 mb-1.5" />
+                <span className="text-xs font-bold text-brand-dark break-all">
+                  {archivoExcelImportar ? archivoExcelImportar.name : 'Haz clic para seleccionar el archivo'}
+                </span>
+                <span className="text-[10px] text-gray-400 mt-0.5">Formatos soportados: .xlsx, .xls</span>
+                <input
+                  type="file"
+                  accept=".xlsx, .xls"
+                  className="hidden"
+                  disabled={importandoExcel}
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files[0]) {
+                      setArchivoExcelImportar(e.target.files[0]);
+                      setErroresImportacion([]);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              {erroresImportacion.length > 0 && (
+                <div className="p-3 bg-rose-50 rounded-2xl border border-rose-200/80 text-rose-900">
+                  <div className="flex items-center gap-1.5 mb-1.5 font-bold">
+                    <AlertTriangle size={14} className="text-rose-600 shrink-0" />
+                    <span>{erroresImportacion.length} fila(s) con errores</span>
+                  </div>
+                  <ul className="max-h-40 overflow-y-auto space-y-0.5 text-[11px] text-rose-800 list-disc pl-4">
+                    {erroresImportacion.map((error, idx) => (
+                      <li key={idx}>{describirErrorFila(error)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-gray-50 border-t border-gray-100 flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                disabled={importandoExcel}
+                onClick={cerrarModalImportar}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-white transition-all disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!archivoExcelImportar || importandoExcel}
+                onClick={manejarImportarExcel}
+                className="py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5 disabled:opacity-40"
+              >
+                {importandoExcel ? (
+                  <>
+                    <RefreshCw size={13} className="animate-spin" />
+                    <span>Importando...</span>
+                  </>
+                ) : (
+                  <span>Subir e Importar</span>
+                )}
               </button>
             </div>
           </div>
