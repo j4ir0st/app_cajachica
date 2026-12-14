@@ -38,6 +38,7 @@ import ModalVisorComprobante from '../components/ModalVisorComprobante';
 import Combobox from '../components/Combobox';
 import Toast from '../components/Toast';
 import { useUserStore } from '../store/userStore';
+import { LISTA_PROVEEDORES_FRECUENTES } from '../utils/proveedoresFrecuentes';
 import {
   esGerenteOperaciones,
   esSuperusuario,
@@ -442,6 +443,20 @@ const RegistroCombustibles = () => {
       };
     });
   }, [proveedores]);
+
+  // Proveedor de acceso rápido (COESTI): se busca en el catálogo por RUC o nombre comercial
+  const proveedorCoesti = useMemo(() => {
+    const regla = LISTA_PROVEEDORES_FRECUENTES.find((r) => r.nombre_comercial === 'COESTI');
+    if (!regla || !Array.isArray(proveedores)) return null;
+    return (
+      proveedores.find((p) => String(p.nro_ruc || '').trim() === regla.nro_ruc) ||
+      proveedores.find((p) => String(p.nombre_comercial || '').trim().toUpperCase() === regla.nombre_comercial) ||
+      null
+    );
+  }, [proveedores]);
+  const coestiSeleccionado = Boolean(
+    proveedorCoesti && String(formData.proveedor_id) === String(proveedorCoesti.id)
+  );
 
   // Filtro de usuarios responsables:
   // Solo choferes de distribución (area = Distribución y puesto = Chofer).
@@ -2011,6 +2026,28 @@ const RegistroCombustibles = () => {
                         </div>
                       </div>
                     ) : (
+                      <>
+                      {/* Acceso rápido: asigna COESTI con un click */}
+                      {proveedorCoesti && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
+                          <button
+                            type="button"
+                            onClick={() => setFormData((prev) => ({ ...prev, proveedor_id: String(proveedorCoesti.id) }))}
+                            title={`${proveedorCoesti.razon_social || 'COESTI'} • RUC: ${proveedorCoesti.nro_ruc || ''}`}
+                            className={`py-2.5 px-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all border-2 flex items-center justify-between gap-1.5 cursor-pointer active:scale-95 ${coestiSeleccionado
+                                ? 'bg-brand-primary text-white border-brand-primary shadow-md shadow-brand-primary/20 ring-2 ring-brand-primary/20'
+                                : 'bg-white border-gray-100 text-brand-dark hover:border-brand-primary/40 hover:bg-brand-light/40'
+                              }`}
+                          >
+                            <span className="truncate">COESTI</span>
+                            {coestiSeleccionado ? (
+                              <CheckCircle2 size={14} className="shrink-0 text-white" />
+                            ) : (
+                              <Fuel size={13} className="shrink-0 text-gray-400" />
+                            )}
+                          </button>
+                        </div>
+                      )}
                       <Combobox
                         options={opcionesProveedores}
                         value={formData.proveedor_id}
@@ -2018,6 +2055,7 @@ const RegistroCombustibles = () => {
                         placeholder="Buscar por nombre comercial, razón social o RUC..."
                         icon={<Building2 size={14} className="text-brand-primary" />}
                       />
+                      </>
                     )}
                   </div>
 
