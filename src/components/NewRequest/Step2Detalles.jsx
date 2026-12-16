@@ -827,6 +827,22 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
   // VALIDACIONES INMEDIATAS DEL FRONTEND
   // ============================================================================
 
+  /**
+   * Un requerimiento solo admite gastos de un mismo tipo de caja (Sin Factura, Factura a Surgicorp,
+   * Factura a RR Medical, etc.). Se compara con el primer gasto ya registrado (sin contar el que se edita).
+   * @returns {string} Mensaje de error, o cadena vacía si el tipo coincide.
+   */
+  const validarMismoTipoCaja = (incluyeFiscal) => {
+    const primerDetalle = (detalles || []).find((_, idx) => idx !== editandoIdx);
+    if (!primerDetalle) return '';
+
+    const tipoRequerimiento = obtenerTipoCaja(primerDetalle, true);
+    const tipoNuevo = obtenerTipoCaja(incluyeFiscal ? formulario.empresa_id : null, true);
+    if (tipoRequerimiento.tipo === tipoNuevo.tipo) return '';
+
+    return `No se puede agregar este gasto: este requerimiento es de "${tipoRequerimiento.etiquetaGeneral}" y el gasto que intenta ingresar es de "${tipoNuevo.etiquetaGeneral}". Cada requerimiento solo puede contener gastos del mismo tipo de caja, porque se rinde y contabiliza por separado según la empresa a la que se factura (o si es sin factura). Registre este gasto en un requerimiento nuevo.`;
+  };
+
   const validarPasoWizard = (paso) => {
     setErrorLocal('');
     if (paso === 1) {
@@ -886,6 +902,12 @@ const Step2Detalles = ({ detalles = [], onChangeDetalles, onEliminarDetalle, mon
           setErrorLocal('El número de comprobante/factura es obligatorio.');
           return false;
         }
+      }
+
+      const mensajeTipoCaja = validarMismoTipoCaja(exigeComprobanteFiscal);
+      if (mensajeTipoCaja) {
+        setErrorLocal(mensajeTipoCaja);
+        return false;
       }
 
       if (subgastoActivo.requiere_placa) {
