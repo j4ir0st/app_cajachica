@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import logoSurgi from '../assets/LogoSurgiC_SinFondo.png';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -47,8 +48,7 @@ import ModalVisorComprobante from '../components/ModalVisorComprobante';
 import Toast from '../components/Toast';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-const LOGO_PATH = (import.meta.env.VITE_SURGI_LOGO || '').replace(/^\//, '');
-const LOGO_URL = API_URL ? `${API_URL}/${LOGO_PATH}` : `/${LOGO_PATH}`;
+const LOGO_URL = logoSurgi;
 
 // ============================================================================
 // FUNCIONES AUXILIARES DE FORMATEO

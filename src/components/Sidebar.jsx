@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import logoSurgi from '../assets/LogoSurgiC_SinFondo.png';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -77,9 +78,7 @@ const Sidebar = () => {
     () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
   );
   const { user } = useUserStore();
-  const apiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-  const logoPath = (import.meta.env.VITE_SURGI_LOGO).replace(/^\//, '');
-  const logoUrl = apiUrl ? `${apiUrl}/${logoPath}` : `/${logoPath}`;
+  const logoUrl = logoSurgi;
 
   // Filtrar estrictamente por permisos del usuario (Gerencia de Operaciones / Finanzas / Superusuario)
   const filteredItems = useMemo(() => {

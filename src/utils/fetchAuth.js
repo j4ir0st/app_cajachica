@@ -1,3 +1,4 @@
+import { BASENAME } from './basePath';
 import { useUserStore } from '../store/userStore';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -80,7 +81,7 @@ const manejarSesionExpirada = () => {
   logout();
   mostrarAvisoExpiracion();
   setTimeout(() => {
-    window.location.href = '/app_cajachica/login';
+    window.location.href = `${BASENAME}/login`;
   }, 3000);
 };
 

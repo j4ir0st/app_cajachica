@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import logoSurgi from '../assets/LogoSurgiC_SinFondo.png';
 import { useNavigate } from 'react-router-dom';
 import { User, Lock, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import axios from 'axios';
@@ -20,8 +21,7 @@ const Login = () => {
   // En desarrollo (DEV), usamos cadena vacía para que el proxy de Vite capture la petición y evite CORS.
   // En producción, usamos la URL base configurada o la ruta relativa del servidor oficial.
   const apiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-  const logoPath = (import.meta.env.VITE_SURGI_LOGO || 'NewAPI/static/avatars/LogoSurgiC_SinFondo.png').replace(/^\//, '');
-  const logoUrl = apiUrl ? `${apiUrl}/${logoPath}` : `/${logoPath}`;
+  const logoUrl = logoSurgi;
 
   const handleLogin = async (e) => {
     e.preventDefault();

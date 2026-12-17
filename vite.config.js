@@ -46,7 +46,7 @@ function iisFallbackPlugin() {
 export default defineConfig(({ mode }) => {
   // Cargar variables de entorno del archivo .env
   const env = loadEnv(mode, process.cwd(), '');
-  let target = (env.VITE_API_URL).replace(/\/$/, '');
+  let target = (env.VITE_API_URL || 'https://appsurgicorperu.com').replace(/\/$/, '');
 
   // Si corre dentro de un contenedor Docker y el destino apunta a localhost, redirigir a host.docker.internal
   const enDocker = fs.existsSync('/.dockerenv') || Boolean(process.env.HOSTNAME && process.env.NODE_VERSION);

@@ -114,7 +114,7 @@ export const resolverUrlAdjunto = (archivo) => {
   }
 
   // Si apunta a localhost, 127.0.0.1 o el dominio propio del sistema, convertir a ruta relativa
-  if (/^https?:\/\/(localhost|127\.0\.0\.1|appsurgicorperu\.com)(:\d+)?/i.test(urlLimpia)) {
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|([a-z0-9-]+\.)?appsurgicorperu\.com)(:\d+)?/i.test(urlLimpia)) {
     const rutaRelativa = urlLimpia.replace(/^https?:\/\/[^/]+/i, '');
     return rutaRelativa.startsWith('/') ? rutaRelativa : `/${rutaRelativa}`;
   }

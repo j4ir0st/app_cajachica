@@ -1,4 +1,5 @@
 import React from 'react';
+import { BASENAME } from './utils/basePath';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './layouts/MainLayout';
 import Login from './pages/Login';
@@ -42,7 +43,7 @@ const ProtectedRoute = ({ children, permiso }) => {
  */
 function App() {
   return (
-    <BrowserRouter basename="/app_cajachica">
+    <BrowserRouter basename={BASENAME}>
       <Routes>
         {/* Ruta de Login (Pública) */}
         <Route path="/login" element={<Login />} />
