@@ -256,7 +256,9 @@ const Aprobaciones = () => {
       const parametros = new URLSearchParams({
         format: 'json',
         estado_requerimiento: 'LQ',
-        puesto_excluir__in: 'Motorizado,Motorizados',
+        // Excluye solo los gastos sin factura de motorizados (van a "Gastos Motorizados");
+        // los facturados a una empresa sí pasan por el pool normal de aprobaciones.
+        gastos_motorizados: 'false',
         top: '100',
       });
 

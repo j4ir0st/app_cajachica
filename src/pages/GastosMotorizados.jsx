@@ -125,7 +125,7 @@ export default function GastosMotorizados() {
   }, [usuarios]);
 
   // ============================================================================
-  // CARGA DE DATOS (SOLO PUESTO MOTORIZADOS EN ESTADO LQ)
+  // CARGA DE DATOS (PUESTO MOTORIZADOS, SIN FACTURA, EN ESTADO LQ)
   // ============================================================================
 
   const cargarSolicitudes = useCallback(async () => {
@@ -134,7 +134,10 @@ export default function GastosMotorizados() {
       const parametros = new URLSearchParams({
         format: 'json',
         estado_requerimiento: 'LQ',
+        // Solo gastos SIN FACTURA del puesto Motorizado; los facturados van a Aprobaciones.
+        // puesto__in se mantiene por seguridad: si el backend aún no tiene el filtro nuevo, no trae todo.
         puesto__in: 'Motorizado,Motorizados',
+        gastos_motorizados: 'true',
         top: '100',
       });
 
@@ -591,7 +594,7 @@ export default function GastosMotorizados() {
             <span>Gastos Motorizados</span>
           </h1>
           <p className="text-xs text-gray-400 mt-0.5 p-0 m-0">
-            Revisión exclusiva de rendiciones del personal Motorizado, cierre directo como reembolsado y exportación a Excel.
+            Revisión exclusiva de rendiciones sin factura del personal Motorizado, cierre directo como reembolsado y exportación a Excel.
           </p>
         </div>
 
@@ -733,7 +736,7 @@ export default function GastosMotorizados() {
             </div>
             <h3 className="text-sm font-black text-brand-dark">No hay gastos de motorizados</h3>
             <p className="text-xs text-gray-400 max-w-sm">
-              No se encontraron rendiciones liquidadas (LQ) para el puesto Motorizados con los filtros actuales.
+              No se encontraron rendiciones liquidadas (LQ) sin factura para el puesto Motorizados con los filtros actuales.
             </p>
           </div>
         ) : (

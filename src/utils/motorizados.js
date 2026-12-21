@@ -1,8 +1,9 @@
 /**
  * motorizados.js
  * Identificación del personal con puesto Motorizado.
- * Sus rendiciones se gestionan solo en la vista "Gastos Motorizados" (se pagan desde otra sede),
- * por lo que se excluyen de Aprobaciones y del Cierre de Caja general.
+ * Sus rendiciones SIN FACTURA se gestionan solo en la vista "Gastos Motorizados" (se pagan desde otra sede),
+ * por lo que se excluyen de Aprobaciones y del Cierre de Caja general. Las facturadas a una empresa
+ * siguen el flujo normal. El backend las separa con el filtro gastos_motorizados=true/false.
  */
 
 import { obtenerPuestoLimpio } from './permisos';

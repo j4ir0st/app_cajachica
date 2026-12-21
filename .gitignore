@@ -25,3 +25,10 @@ dist-ssr
 
 # Enviroment variables
 .env
+# Archivos de Excel y datos exportados: nunca se suben (pueden tener datos personales)
+*.xlsx
+*.xlsm
+*.xlsb
+*.xls
+*.csv
+~$*
