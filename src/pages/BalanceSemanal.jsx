@@ -172,7 +172,9 @@ const BalanceSemanal = () => {
   const [modalImportarAbierto, setModalImportarAbierto] = useState(false);
   const [archivoExcelImportar, setArchivoExcelImportar] = useState(null);
   const [importandoExcel, setImportandoExcel] = useState(false);
-  const [erroresImportacion, setErroresImportacion] = useState([]);
+  // Resultado de la última importación: se mantiene visible hasta cerrar el modal.
+  const [resultadoImportacion, setResultadoImportacion] = useState(null);
+  const [simularImportacion, setSimularImportacion] = useState(true);
   const [correoDestinatarios, setCorreoDestinatarios] = useState('jdcastillo@surgicorperu.com');
   const [correoMensaje, setCorreoMensaje] = useState(
     'Estimada Jessica,\n\nAdjunto el reporte de cierre semanal de Caja Chica con el desglose en Excel y PDF correspondiente para su respectiva revisión y trámite de reembolso.\n\nSaludos cordiales.'
@@ -1199,58 +1201,59 @@ const BalanceSemanal = () => {
     if (importandoExcel) return;
     setModalImportarAbierto(false);
     setArchivoExcelImportar(null);
-    setErroresImportacion([]);
+    setResultadoImportacion(null);
+    setSimularImportacion(true);
+  };
+
+  /** Descarga el Excel de respuesta (RESUMEN, RECHAZADOS con motivo, IMPORTADOS) que devuelve el backend. */
+  const descargarExcelRespuesta = (archivo) => {
+    if (!archivo?.contenido_base64) return;
+    const binario = atob(archivo.contenido_base64);
+    const bytes = new Uint8Array(binario.length);
+    for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
+    const url = URL.createObjectURL(
+      new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    );
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = archivo.nombre || 'IMPORTACION_CAJA_CHICA_RESPUESTA.xlsx';
+    document.body.appendChild(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const manejarImportarExcel = async () => {
     if (!archivoExcelImportar) {
-      setNotificacion({ tipo: 'error', titulo: 'Archivo requerido', mensaje: 'Seleccione un archivo Excel (.xlsx o .xls).' });
+      setNotificacion({ tipo: 'error', titulo: 'Archivo requerido', mensaje: 'Seleccione un archivo Excel (.xlsx).' });
       return;
     }
 
     setImportandoExcel(true);
-    setErroresImportacion([]);
+    setResultadoImportacion(null);
     try {
       const cuerpo = new FormData();
       cuerpo.append('archivo', archivoExcelImportar);
+      cuerpo.append('simular', simularImportacion ? 'true' : 'false');
 
       const res = await fetchAuth(`${API_URL}/Requerimiento_CajaChica/importar_excel/`, {
         method: 'POST',
         body: cuerpo,
       });
+      if (!res.ok) throw new Error(await extraerMensajeError(res));
 
-      const resultado = await res.clone().json().catch(() => ({}));
-      const errores = Array.isArray(resultado.errores) ? resultado.errores : [];
+      const resultado = await res.json();
+      setResultadoImportacion(resultado);
+      descargarExcelRespuesta(resultado.archivo_respuesta);
 
-      if (!res.ok) {
-        if (errores.length > 0) {
-          setErroresImportacion(errores);
-          throw new Error(`El archivo tiene ${errores.length} error(es). Revise el detalle en la ventana de importación.`);
-        }
-        throw new Error(await extraerMensajeError(res));
-      }
+      if (!resultado.simulacion) await cargarSaldosSemanales(true);
 
-      const creados = resultado.creados ?? resultado.cantidad ?? 'varios';
-      await cargarSaldosSemanales(true);
-
-      if (errores.length > 0) {
-        // Importación parcial: se mantiene el modal abierto para mostrar las filas rechazadas
-        setErroresImportacion(errores);
-        setNotificacion({
-          tipo: 'advertencia',
-          titulo: 'Importación Parcial',
-          mensaje: `Se importaron ${creados} registros; ${errores.length} fila(s) fueron rechazadas.`,
-        });
-        return;
-      }
-
+      const accion = resultado.simulacion ? 'son válidos' : 'se importaron';
       setNotificacion({
-        tipo: 'success',
-        titulo: 'Importación Completada',
-        mensaje: `Se importaron ${creados} registros al balance semanal correctamente.`,
+        tipo: resultado.rechazados > 0 ? 'advertencia' : 'success',
+        titulo: resultado.simulacion ? 'Validación Completada (no se grabó)' : 'Importación Completada',
+        mensaje: `${resultado.creados} registros ${accion}; ${resultado.rechazados} rechazados. Se descargó el Excel de respuesta.`,
       });
-      setModalImportarAbierto(false);
-      setArchivoExcelImportar(null);
     } catch (err) {
       console.error('[BalanceSemanal] Error al importar Excel:', err);
       setNotificacion({
@@ -1261,15 +1264,6 @@ const BalanceSemanal = () => {
     } finally {
       setImportandoExcel(false);
     }
-  };
-
-  /** Convierte un error de fila (string u objeto) en texto legible. */
-  const describirErrorFila = (error) => {
-    if (typeof error === 'string') return error;
-    if (!error || typeof error !== 'object') return String(error);
-    const fila = error.fila ?? error.row;
-    const detalle = error.error ?? error.mensaje ?? error.detail ?? JSON.stringify(error);
-    return fila != null ? `Fila ${fila}: ${detalle}` : detalle;
   };
 
   // ============================================================================
@@ -2382,7 +2376,7 @@ const BalanceSemanal = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-brand-dark">Importar al Balance Semanal</h3>
-                  <span className="text-[10px] text-gray-400 font-bold">Carga masiva vía Excel (.xlsx, .xls)</span>
+                  <span className="text-[10px] text-gray-400 font-bold">Carga masiva de historial vía Excel (.xlsx)</span>
                 </div>
               </div>
               <button
@@ -2398,8 +2392,10 @@ const BalanceSemanal = () => {
 
             <div className="p-5 space-y-3.5 overflow-y-auto flex-1 text-xs">
               <p className="text-[11px] text-gray-500 leading-relaxed">
-                Seleccione el archivo Excel exportado de su base con los requerimientos <strong>cerrados</strong> y sus IDs.
-                Los registros se incorporarán a los cierres semanales correspondientes.
+                Cada <strong>FECHA CAJA</strong> se carga a su cierre semanal (si ya existe, se le suma el monto). Los gastos
+                se agrupan por usuario y tipo de caja y quedan <strong>cerrados, revisados y aprobados</strong>. Al terminar se
+                descarga un Excel con lo importado y lo rechazado con su motivo; corrija la hoja <strong>RECHAZADOS</strong> y
+                vuelva a subir ese mismo archivo.
               </p>
 
               <label className="flex flex-col items-center justify-center w-full py-6 px-4 border-2 border-dashed border-gray-200 hover:border-emerald-400 rounded-2xl bg-gray-50/60 hover:bg-emerald-50/40 cursor-pointer transition-colors text-center">
@@ -2407,33 +2403,77 @@ const BalanceSemanal = () => {
                 <span className="text-xs font-bold text-brand-dark break-all">
                   {archivoExcelImportar ? archivoExcelImportar.name : 'Haz clic para seleccionar el archivo'}
                 </span>
-                <span className="text-[10px] text-gray-400 mt-0.5">Formatos soportados: .xlsx, .xls</span>
+                <span className="text-[10px] text-gray-400 mt-0.5">Formatos soportados: .xlsx, .csv</span>
                 <input
                   type="file"
-                  accept=".xlsx, .xls"
+                  accept=".xlsx, .csv"
                   className="hidden"
                   disabled={importandoExcel}
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setArchivoExcelImportar(e.target.files[0]);
-                      setErroresImportacion([]);
+                      setResultadoImportacion(null);
                     }
                     e.target.value = '';
                   }}
                 />
               </label>
 
-              {erroresImportacion.length > 0 && (
-                <div className="p-3 bg-rose-50 rounded-2xl border border-rose-200/80 text-rose-900">
-                  <div className="flex items-center gap-1.5 mb-1.5 font-bold">
-                    <AlertTriangle size={14} className="text-rose-600 shrink-0" />
-                    <span>{erroresImportacion.length} fila(s) con errores</span>
+              <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-amber-600"
+                  checked={simularImportacion}
+                  disabled={importandoExcel}
+                  onChange={(e) => setSimularImportacion(e.target.checked)}
+                />
+                <span className="text-[11px] text-amber-900 leading-snug">
+                  <strong>Solo validar (no graba nada).</strong> Desmárquelo para importar de verdad.
+                </span>
+              </label>
+
+              {resultadoImportacion && (
+                <div
+                  className={`p-3 rounded-2xl border space-y-2 ${
+                    resultadoImportacion.rechazados > 0
+                      ? 'bg-amber-50 border-amber-200/80 text-amber-900'
+                      : 'bg-emerald-50 border-emerald-200/80 text-emerald-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    {resultadoImportacion.rechazados > 0
+                      ? <AlertTriangle size={14} className="text-amber-600 shrink-0" />
+                      : <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />}
+                    <span>
+                      {resultadoImportacion.simulacion ? 'Validación (no se grabó nada)' : 'Importación grabada'}
+                    </span>
                   </div>
-                  <ul className="max-h-40 overflow-y-auto space-y-0.5 text-[11px] text-rose-800 list-disc pl-4">
-                    {erroresImportacion.map((error, idx) => (
-                      <li key={idx}>{describirErrorFila(error)}</li>
-                    ))}
+                  <ul className="text-[11px] space-y-0.5">
+                    <li>Filas leídas: <strong>{resultadoImportacion.filas_leidas}</strong></li>
+                    <li>
+                      {resultadoImportacion.simulacion ? 'Válidas' : 'Importadas'}: <strong>{resultadoImportacion.creados}</strong>
+                      {' '}· Rechazadas: <strong>{resultadoImportacion.rechazados}</strong>
+                    </li>
+                    <li>
+                      Cierres afectados: <strong>{resultadoImportacion.cierres?.length ?? 0}</strong>
+                      {' '}· Monto: <strong>S/ {Number(resultadoImportacion.monto_importado || 0).toLocaleString('es-PE', { minimumFractionDigits: 2 })}</strong>
+                    </li>
                   </ul>
+                  {resultadoImportacion.motivos?.length > 0 && (
+                    <ul className="max-h-32 overflow-y-auto text-[11px] list-disc pl-4 space-y-0.5">
+                      {resultadoImportacion.motivos.map((m) => (
+                        <li key={m.motivo}>{m.motivo}: <strong>{m.cantidad}</strong></li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => descargarExcelRespuesta(resultadoImportacion.archivo_respuesta)}
+                    className="w-full py-2 rounded-xl bg-white border border-gray-200 hover:border-emerald-400 text-xs font-bold text-brand-dark flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Download size={13} />
+                    <span>Descargar Excel de respuesta</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -2459,7 +2499,7 @@ const BalanceSemanal = () => {
                     <span>Importando...</span>
                   </>
                 ) : (
-                  <span>Subir e Importar</span>
+                  <span>{simularImportacion ? 'Validar archivo' : 'Subir e Importar'}</span>
                 )}
               </button>
             </div>
